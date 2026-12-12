@@ -18,6 +18,9 @@ public static class CatalogEndpoints
         trains.MapGet("/search", SearchTrains);
         trains.MapGet("/{number}", GetTrain);
 
+        // Service-to-service only: the gateway has no route for /internal.
+        app.MapGet("/internal/journeys/quote", QuoteJourney).ExcludeFromDescription();
+
         return app;
     }
 
@@ -60,13 +63,7 @@ public static class CatalogEndpoints
             throw AppException.Validation("same_station", "From and to stations must be different.");
         }
 
-        var today = IndianTime.Today(clock);
-        var lastDate = today.AddDays(options.Value.AdvanceReservationDays);
-        if (date < today || date > lastDate)
-        {
-            throw AppException.Validation("date_out_of_range",
-                $"Choose a date between today and {lastDate:dd MMM yyyy} (booking opens {options.Value.AdvanceReservationDays} days ahead).");
-        }
+        EnsureBookable(date.Value, options.Value, clock);
         if (travelClass is not null && !Fares.Classes.ContainsKey(travelClass))
         {
             throw AppException.Validation("unknown_class", $"Unknown class '{travelClass}'.");
@@ -86,4 +83,35 @@ public static class CatalogEndpoints
         timetable.Current.TrainsByNumber.TryGetValue(number, out var train)
             ? Results.Ok(TrainSearch.Details(train))
             : throw AppException.NotFound("train_not_found", $"No train with number '{number}'.");
+
+    private static IResult QuoteJourney(
+        Timetable timetable,
+        IOptions<SearchOptions> options,
+        TimeProvider clock,
+        string? train,
+        string? from,
+        string? to,
+        DateOnly? date,
+        [FromQuery(Name = "class")] string? travelClass)
+    {
+        if (string.IsNullOrWhiteSpace(train) || string.IsNullOrWhiteSpace(from) || string.IsNullOrWhiteSpace(to)
+            || date is null || string.IsNullOrWhiteSpace(travelClass))
+        {
+            throw AppException.Validation("missing_parameters", "Train, from, to, date and class are required.");
+        }
+
+        EnsureBookable(date.Value, options.Value, clock);
+        return Results.Ok(JourneyQuotes.Quote(timetable.Current, train, from, to, date.Value, travelClass));
+    }
+
+    private static void EnsureBookable(DateOnly date, SearchOptions options, TimeProvider clock)
+    {
+        var today = IndianTime.Today(clock);
+        var lastDate = today.AddDays(options.AdvanceReservationDays);
+        if (date < today || date > lastDate)
+        {
+            throw AppException.Validation("date_out_of_range",
+                $"Choose a date between today and {lastDate:dd MMM yyyy} (booking opens {options.AdvanceReservationDays} days ahead).");
+        }
+    }
 }

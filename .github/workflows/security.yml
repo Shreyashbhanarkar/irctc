@@ -39,9 +39,11 @@ jobs:
           if [[ -f RailBook.slnx ]]; then langs+=('"csharp"'); dotnet=true; fi
           if [[ -f web/package.json ]]; then langs+=('"javascript-typescript"'); web=true; fi
           langs+=('"actions"')
-          echo "languages=[$(IFS=,; echo "${langs[*]}")]" >> "$GITHUB_OUTPUT"
-          echo "dotnet=$dotnet" >> "$GITHUB_OUTPUT"
-          echo "web=$web" >> "$GITHUB_OUTPUT"
+          {
+            echo "languages=[$(IFS=,; echo "${langs[*]}")]"
+            echo "dotnet=$dotnet"
+            echo "web=$web"
+          } >> "$GITHUB_OUTPUT"
 
   codeql:
     name: CodeQL (${{ matrix.language }})

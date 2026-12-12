@@ -180,6 +180,20 @@
   border: 1px solid var(--color-border);
   border-radius: var(--radius);
   background: var(--color-surface-muted);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.classTile:hover {
+  border-color: var(--color-border-strong);
+  background: var(--color-surface);
+}
+
+.classTile[aria-pressed='true'] {
+  border-color: var(--color-primary);
+  box-shadow: inset 0 0 0 1px var(--color-primary);
 }
 
 .classTileActive {
@@ -331,7 +345,12 @@
     padding-inline: var(--space-4);
   }
 
+  .classes li {
+    flex: 1 1 calc(50% - var(--space-1));
+  }
+
   .classTile {
-    min-width: calc(50% - var(--space-1));
+    width: 100%;
+    min-width: 0;
   }
 }

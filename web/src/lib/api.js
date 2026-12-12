@@ -27,13 +27,13 @@ export function setRefreshHandler(handler) {
   refreshHandler = handler
 }
 
-export async function api(path, { method = 'GET', body, auth = false, signal } = {}) {
-  let response = await send(path, { method, body, auth, signal })
+export async function api(path, { method = 'GET', body, auth = false, signal, headers } = {}) {
+  let response = await send(path, { method, body, auth, signal, headers })
 
   if (response.status === 401 && auth && refreshHandler) {
     const refreshed = await refreshHandler()
     if (refreshed) {
-      response = await send(path, { method, body, auth, signal })
+      response = await send(path, { method, body, auth, signal, headers })
     }
   }
 
@@ -46,8 +46,8 @@ export async function api(path, { method = 'GET', body, auth = false, signal } =
   return data
 }
 
-function send(path, { method, body, auth, signal }) {
-  const headers = { Accept: 'application/json' }
+function send(path, { method, body, auth, signal, headers: extra }) {
+  const headers = { Accept: 'application/json', ...extra }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   if (auth && accessToken) headers.Authorization = `Bearer ${accessToken}`
 

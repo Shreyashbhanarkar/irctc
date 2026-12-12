@@ -5,6 +5,11 @@ import { ResultsPage } from './pages/ResultsPage.jsx'
 import { RegisterPage, SignInPage } from './pages/AuthPages.jsx'
 import { AccountPage } from './pages/AccountPage.jsx'
 import { NotFoundPage } from './pages/NotFoundPage.jsx'
+import { BookPage } from './pages/BookPage.jsx'
+import { BookingPage } from './pages/BookingPage.jsx'
+import { MyBookingsPage } from './pages/MyBookingsPage.jsx'
+import { PnrPage } from './pages/PnrPage.jsx'
+import { RequireAuth } from './components/RequireAuth.jsx'
 
 export function App() {
   return (
@@ -15,6 +20,10 @@ export function App() {
         <Route path="sign-in" element={<SignInPage />} />
         <Route path="register" element={<RegisterPage />} />
         <Route path="account" element={<AccountPage />} />
+        <Route path="book" element={<RequireAuth><BookPage /></RequireAuth>} />
+        <Route path="bookings" element={<RequireAuth><MyBookingsPage /></RequireAuth>} />
+        <Route path="bookings/:pnr" element={<RequireAuth><BookingPage /></RequireAuth>} />
+        <Route path="pnr" element={<PnrPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>
     </Routes>

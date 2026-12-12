@@ -161,10 +161,23 @@
 
 @media (max-width: 640px) {
   .headerInner {
-    gap: var(--space-3);
+    flex-wrap: wrap;
+    gap: 0 var(--space-3);
+    height: auto;
+    min-height: 56px;
+    padding-top: var(--space-2);
   }
 
-  .nav,
+  /* Nav drops to its own scrollable row under the logo. */
+  .nav {
+    order: 3;
+    flex-basis: 100%;
+    margin-inline: calc(-1 * var(--space-3));
+    padding: var(--space-1) var(--space-3) var(--space-2);
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+
   .accountLabel {
     display: none;
   }
