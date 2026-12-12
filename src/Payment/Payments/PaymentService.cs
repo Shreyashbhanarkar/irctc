@@ -128,27 +128,46 @@ public sealed partial class PaymentService(
         await tx.CommitAsync(ct);
     }
 
-    /// <summary>Gives money back for a payment the booking could not use.</summary>
-    public async Task RefundAsync(Guid paymentId, string reason, CancellationToken ct)
+    /// <summary>
+    /// Gives money back: all that is left of the payment when
+    /// <paramref name="amount"/> is null, otherwise up to that much. Runs once
+    /// per <paramref name="key"/>; redelivered requests change nothing.
+    /// </summary>
+    public async Task RefundAsync(Guid paymentId, decimal? amount, string key, string reason, Guid? cancellationId, CancellationToken ct)
     {
-        // Row lock: a rejection delivered twice at once must not refund twice.
-        // Runs inside the consumer's outbox transaction, so the lock is held until commit.
+        // Row lock: two refunds for the same payment (or one delivered twice at once)
+        // run one after the other. Inside the consumer's outbox transaction, so the
+        // lock is held until the refund row and the event commit.
         var payment = await db.Payments
             .FromSql($"SELECT * FROM payment.payments WHERE id = {paymentId} FOR UPDATE")
             .FirstOrDefaultAsync(ct);
-        if (payment is null || payment.Status != PaymentStatus.Succeeded)
+        if (payment is null || payment.TransactionId is null
+            || payment.Status is not (PaymentStatus.Succeeded or PaymentStatus.PartiallyRefunded)
+            || await db.Refunds.AnyAsync(r => r.Key == key, ct))
         {
-            return; // already refunded, or never captured: nothing to give back
+            return; // never captured, fully refunded, or this refund already happened
         }
 
-        payment.RefundId = await gateway.RefundAsync(payment.TransactionId!, payment.Amount, ct);
-        payment.Status = PaymentStatus.Refunded;
-        payment.RefundedAt = clock.GetUtcNow();
-        payment.FailureReason = reason;
+        var due = Math.Min(amount ?? decimal.MaxValue, payment.Amount - payment.RefundedAmount);
+        if (due <= 0)
+        {
+            return;
+        }
 
-        await publish.Publish(new PaymentRefunded(payment.Id, payment.Pnr, payment.Amount, payment.RefundId, reason, payment.ContactName, payment.ContactEmail), ct);
+        var now = clock.GetUtcNow();
+        var refundId = await gateway.RefundAsync(payment.TransactionId, due, key, ct);
+        db.Refunds.Add(new Refund { PaymentId = payment.Id, Key = key, Amount = due, GatewayRefundId = refundId, Reason = reason, CreatedAt = now });
+        payment.RefundedAmount += due;
+        payment.Status = payment.RefundedAmount == payment.Amount ? PaymentStatus.Refunded : PaymentStatus.PartiallyRefunded;
+        payment.RefundedAt = now;
+        if (cancellationId is null)
+        {
+            payment.FailureReason = reason;
+        }
+
+        await publish.Publish(new PaymentRefunded(payment.Id, payment.Pnr, due, refundId, reason, payment.ContactName, payment.ContactEmail, cancellationId), ct);
         await db.SaveChangesAsync(ct);
-        LogRefunded(logger, payment.Pnr, payment.Amount, reason);
+        LogRefunded(logger, payment.Pnr, due, reason);
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Captured payment for PNR {Pnr}: {Amount}")]
@@ -162,5 +181,17 @@ public sealed partial class PaymentService(
 public sealed class BookingPaymentRejectedConsumer(PaymentService payments) : IConsumer<BookingPaymentRejected>
 {
     public Task Consume(ConsumeContext<BookingPaymentRejected> context) =>
-        payments.RefundAsync(context.Message.PaymentId, context.Message.Reason, context.CancellationToken);
+        payments.RefundAsync(context.Message.PaymentId, null, $"rejected:{context.Message.PaymentId}", context.Message.Reason, null, context.CancellationToken);
+}
+
+/// <summary>Passengers were cancelled: refund what the cancellation rules allow.</summary>
+public sealed class BookingCancelledConsumer(PaymentService payments) : IConsumer<BookingCancelled>
+{
+    public Task Consume(ConsumeContext<BookingCancelled> context)
+    {
+        var m = context.Message;
+        return m.PaymentId is { } paymentId && m.Refund > 0
+            ? payments.RefundAsync(paymentId, m.Refund, $"cancel:{m.CancellationId}", m.Reason, m.CancellationId, context.CancellationToken)
+            : Task.CompletedTask;
+    }
 }

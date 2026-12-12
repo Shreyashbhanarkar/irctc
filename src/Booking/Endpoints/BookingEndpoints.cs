@@ -21,6 +21,8 @@ public static partial class BookingEndpoints
         bookings.MapGet("/", List);
         bookings.MapGet("/{pnr}", Get);
         bookings.MapPost("/{pnr}/release", Release);
+        bookings.MapGet("/{pnr}/cancellation", CancellationQuote);
+        bookings.MapPost("/{pnr}/cancel", Cancel);
 
         // Service-to-service only: the gateway has no route for /internal.
         app.MapGet("/internal/bookings/{pnr}", Internal).ExcludeFromDescription();
@@ -87,6 +89,19 @@ public static partial class BookingEndpoints
 
     private static async Task<IResult> Release(string pnr, BookingService bookings, HttpContext http, CancellationToken ct) =>
         Results.Ok(BookingResponse.Of(await bookings.ReleaseAsync(CheckPnr(pnr), http.User.UserId(), ct)));
+
+    /// <summary>What cancelling would refund, before the customer commits to it.</summary>
+    private static async Task<IResult> CancellationQuote(string pnr, [FromQuery] int[]? passengers, BookingService bookings, HttpContext http, CancellationToken ct)
+    {
+        var (booking, quote) = await bookings.QuoteCancellationAsync(CheckPnr(pnr), http.User.UserId(), passengers, ct);
+        return Results.Ok(new CancellationQuoteResponse(
+            booking.Pnr,
+            quote.Passengers.Select(p => new PassengerRefundResponse(p.Number, p.Status, p.Fare, p.Charge, p.Refund)).ToList(),
+            quote.Fare, quote.Charge, quote.Refund));
+    }
+
+    private static async Task<IResult> Cancel(string pnr, CancelRequest? request, BookingService bookings, HttpContext http, CancellationToken ct) =>
+        Results.Ok(BookingResponse.Of(await bookings.CancelAsync(CheckPnr(pnr), http.User.UserId(), request?.Passengers, ct)));
 
     /// <summary>Public PNR status: journey and berth status only, no names, ages or fares.</summary>
     private static async Task<IResult> PnrStatus(string pnr, BookingService bookings, CancellationToken ct) =>

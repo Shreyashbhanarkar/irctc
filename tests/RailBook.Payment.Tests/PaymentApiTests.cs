@@ -210,6 +210,7 @@ public sealed class PaymentApiTests(PaymentApiFactory factory) : IClassFixture<P
         Assert.Equal(1180m, refund.Amount);
         Assert.Equal("asha@example.com", refund.ContactEmail);
         Assert.StartsWith("rfnd_", refund.RefundId, StringComparison.Ordinal);
+        Assert.Null(refund.CancellationId);
 
         var status = await client.GetFromJsonAsync<JsonElement>($"/api/payments/{id}", Ct);
         Assert.Equal("REFUNDED", status.GetProperty("status").GetString());
@@ -217,5 +218,69 @@ public sealed class PaymentApiTests(PaymentApiFactory factory) : IClassFixture<P
         await using var db = factory.NewDb();
         var order = await db.MockGatewayOrders.SingleAsync(o => o.Id == OrderId(payment), Ct);
         Assert.Equal(MockOrderStatus.Refunded, order.Status);
+    }
+
+    [Fact]
+    public async Task Cancellations_refund_part_of_a_payment_once_each_and_never_more_than_was_paid()
+    {
+        var events = await factory.EventsAsync();
+        var userId = Guid.CreateVersion7();
+        var booking = Held(userId);
+        using var client = factory.ClientFor(userId);
+        var payment = await Start(client, booking.Pnr);
+        var id = payment.GetProperty("id").GetGuid();
+        using var paid = await PayAtGateway(OrderId(payment), "success");
+        await WaitUntil(() => events.Succeeded.Any(e => e.PaymentId == id));
+
+        BookingCancelled Cancelled(decimal refund) => new(
+            Guid.CreateVersion7(), booking.Id, booking.Pnr, id, refund, 120m, "Cancelled by the customer.", false, [1],
+            "Asha Verma", "asha@example.com", "12345", "Test Express", new DateTime(2027, 1, 1, 6, 0, 0));
+
+        var first = Cancelled(470m);
+        await factory.Harness.Bus.Publish(first, Ct);
+        await factory.Harness.Bus.Publish(first, Ct); // redelivered
+        await WaitUntil(() => events.Refunded.Any(e => e.CancellationId == first.CancellationId));
+
+        var partly = await client.GetFromJsonAsync<JsonElement>($"/api/payments/{id}", Ct);
+        Assert.Equal("PARTIALLY_REFUNDED", partly.GetProperty("status").GetString());
+        Assert.Equal(470m, partly.GetProperty("refundedAmount").GetDecimal());
+
+        // A later cancellation asking for more than is left gets only what is left.
+        var second = Cancelled(1000m);
+        await factory.Harness.Bus.Publish(second, Ct);
+        await WaitUntil(() => events.Refunded.Any(e => e.CancellationId == second.CancellationId));
+        await Task.Delay(TimeSpan.FromSeconds(1), Ct);
+
+        Assert.Single(events.Refunded, e => e.CancellationId == first.CancellationId);
+        Assert.Equal(710m, events.Refunded.Single(e => e.CancellationId == second.CancellationId).Amount);
+        var full = await client.GetFromJsonAsync<JsonElement>($"/api/payments/{id}", Ct);
+        Assert.Equal("REFUNDED", full.GetProperty("status").GetString());
+        Assert.Equal(1180m, full.GetProperty("refundedAmount").GetDecimal());
+
+        await using var db = factory.NewDb();
+        Assert.Equal(2, await db.Refunds.CountAsync(r => r.PaymentId == id, Ct));
+        var order = await db.MockGatewayOrders.SingleAsync(o => o.Id == OrderId(payment), Ct);
+        Assert.Equal(1180m, order.RefundedAmount);
+    }
+
+    [Fact]
+    public async Task A_cancellation_with_nothing_to_refund_leaves_the_payment_alone()
+    {
+        var events = await factory.EventsAsync();
+        var userId = Guid.CreateVersion7();
+        var booking = Held(userId);
+        using var client = factory.ClientFor(userId);
+        var payment = await Start(client, booking.Pnr);
+        var id = payment.GetProperty("id").GetGuid();
+        using var paid = await PayAtGateway(OrderId(payment), "success");
+        await WaitUntil(() => events.Succeeded.Any(e => e.PaymentId == id));
+
+        await factory.Harness.Bus.Publish(new BookingCancelled(
+            Guid.CreateVersion7(), booking.Id, booking.Pnr, id, 0m, 1180m, "Tatkal: no refund.", true, [1],
+            "Asha Verma", "asha@example.com", "12345", "Test Express", new DateTime(2027, 1, 1, 6, 0, 0)), Ct);
+        await Task.Delay(TimeSpan.FromSeconds(2), Ct);
+
+        Assert.DoesNotContain(events.Refunded, e => e.PaymentId == id);
+        Assert.Equal("SUCCEEDED", (await client.GetFromJsonAsync<JsonElement>($"/api/payments/{id}", Ct)).GetProperty("status").GetString());
     }
 }

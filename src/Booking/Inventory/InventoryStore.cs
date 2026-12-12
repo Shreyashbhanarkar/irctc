@@ -8,7 +8,10 @@ using RailBook.Booking.Data;
 
 namespace RailBook.Booking.Inventory;
 
-public sealed record AllocatedSeat(string Coach, short SeatNo, string Berth);
+public sealed record AllocatedSeat(string Coach, short SeatNo, string Berth, short Share = 0);
+
+/// <summary>A passenger waiting for a berth (RAC) or for any place (WL), in queue order.</summary>
+public sealed record WaitingPassenger(Guid BookingId, short Index, string Status, string? Coach, short? SeatNo, short Share, string? BerthPreference, long SegmentMask, string Quota);
 
 /// <summary>
 /// Raw SQL for the hot paths. Seats are claimed with
@@ -58,15 +61,16 @@ public sealed class InventoryStore(BookingDb db, IOptions<InventoryOptions> opti
         }
 
         await using (var insertSeats = Command(tx, """
-            INSERT INTO booking.seat_inventory (journey_id, coach, seat_no, coach_order, "class", quota, berth, booked_mask)
-            SELECT @id, t.coach, t.seat_no, t.coach_order, t.cls, t.quota, t.berth, 0
-            FROM unnest(@coaches, @seats, @orders, @classes, @quotas, @berths)
-                 AS t(coach, seat_no, coach_order, cls, quota, berth)
+            INSERT INTO booking.seat_inventory (journey_id, coach, seat_no, share, coach_order, "class", quota, berth, booked_mask)
+            SELECT @id, t.coach, t.seat_no, t.share, t.coach_order, t.cls, t.quota, t.berth, 0
+            FROM unnest(@coaches, @seats, @shares, @orders, @classes, @quotas, @berths)
+                 AS t(coach, seat_no, share, coach_order, cls, quota, berth)
             """))
         {
             insertSeats.Parameters.AddWithValue("id", journeyId);
             insertSeats.Parameters.Add(TextArray("coaches", seats.Select(s => s.Coach)));
             insertSeats.Parameters.Add(new NpgsqlParameter("seats", NpgsqlDbType.Array | NpgsqlDbType.Smallint) { Value = seats.Select(s => s.SeatNo).ToArray() });
+            insertSeats.Parameters.Add(new NpgsqlParameter("shares", NpgsqlDbType.Array | NpgsqlDbType.Smallint) { Value = seats.Select(s => s.Share).ToArray() });
             insertSeats.Parameters.Add(new NpgsqlParameter("orders", NpgsqlDbType.Array | NpgsqlDbType.Smallint) { Value = seats.Select(s => s.CoachOrder).ToArray() });
             insertSeats.Parameters.Add(TextArray("classes", seats.Select(s => s.Class)));
             insertSeats.Parameters.Add(TextArray("quotas", seats.Select(s => s.Quota)));
@@ -84,7 +88,7 @@ public sealed class InventoryStore(BookingDb db, IOptions<InventoryOptions> opti
             .Select(j => (Guid?)j.Id)
             .FirstOrDefaultAsync(ct);
 
-    /// <summary>Free seats per quota for one class on one leg.</summary>
+    /// <summary>Free seats per quota for one class on one leg (RAC half-berths under <see cref="Quotas.Rac"/>).</summary>
     public async Task<IReadOnlyDictionary<string, int>> AvailabilityAsync(JourneyQuote quote, long mask, CancellationToken ct)
     {
         var journeyId = await FindJourneyAsync(quote.Number, quote.RunDate, ct);
@@ -143,10 +147,10 @@ public sealed class InventoryStore(BookingDb db, IOptions<InventoryOptions> opti
     {
         var seats = new List<AllocatedSeat>(count);
         await using (var select = Command(tx, $"""
-            SELECT coach, seat_no, berth
+            SELECT coach, seat_no, berth, share
             FROM booking.seat_inventory
             WHERE journey_id = @id AND "class" = @cls AND quota = @quota AND booked_mask & @mask = 0
-            ORDER BY coach = ANY(@near) DESC, (berth = @pref) DESC, coach_order, seat_no
+            ORDER BY coach = ANY(@near) DESC, (berth = @pref) DESC, coach_order, seat_no, share
             LIMIT @count
             FOR UPDATE {(skipLocked ? "SKIP LOCKED" : "")}
             """))
@@ -162,7 +166,7 @@ public sealed class InventoryStore(BookingDb db, IOptions<InventoryOptions> opti
             await using var reader = await select.ExecuteReaderAsync(ct);
             while (await reader.ReadAsync(ct))
             {
-                seats.Add(new AllocatedSeat(reader.GetString(0), reader.GetInt16(1), reader.GetString(2)));
+                seats.Add(new AllocatedSeat(reader.GetString(0), reader.GetInt16(1), reader.GetString(2), reader.GetInt16(3)));
             }
         }
 
@@ -170,12 +174,13 @@ public sealed class InventoryStore(BookingDb db, IOptions<InventoryOptions> opti
         {
             await using var update = Command(tx, """
                 UPDATE booking.seat_inventory SET booked_mask = booked_mask | @mask
-                WHERE journey_id = @id AND (coach, seat_no) IN (SELECT * FROM unnest(@coaches, @seats))
+                WHERE journey_id = @id AND (coach, seat_no, share) IN (SELECT * FROM unnest(@coaches, @seats, @shares))
                 """);
             update.Parameters.AddWithValue("id", journeyId);
             update.Parameters.AddWithValue("mask", mask);
             update.Parameters.Add(TextArray("coaches", seats.Select(s => s.Coach)));
             update.Parameters.Add(new NpgsqlParameter("seats", NpgsqlDbType.Array | NpgsqlDbType.Smallint) { Value = seats.Select(s => s.SeatNo).ToArray() });
+            update.Parameters.Add(new NpgsqlParameter("shares", NpgsqlDbType.Array | NpgsqlDbType.Smallint) { Value = seats.Select(s => s.Share).ToArray() });
             await update.ExecuteNonQueryAsync(ct);
         }
 
@@ -210,25 +215,160 @@ public sealed class InventoryStore(BookingDb db, IOptions<InventoryOptions> opti
     }
 
     /// <summary>
-    /// Frees the seats of the given bookings. Masks are OR-ed per seat first:
-    /// two bookings can share a berth on disjoint legs.
+    /// Frees the berths (and RAC halves) held by passengers of the given
+    /// bookings, all of them or only <paramref name="indexes"/> when the
+    /// arrays are paired (booking i, passenger i). Masks are OR-ed per seat
+    /// first: two bookings can share a berth on disjoint legs. Call before
+    /// changing the passengers' status; only CNF and RAC passengers hold seats.
     /// </summary>
-    public async Task ReleaseAsync(IDbContextTransaction tx, IReadOnlyCollection<Guid> bookingIds, CancellationToken ct)
+    public async Task ReleaseAsync(IDbContextTransaction tx, IReadOnlyList<Guid> bookingIds, IReadOnlyList<short>? indexes, CancellationToken ct)
     {
-        await using var release = Command(tx, """
+        await using var release = Command(tx, $"""
             UPDATE booking.seat_inventory s
             SET booked_mask = s.booked_mask & ~x.mask
             FROM (
-                SELECT b.journey_id, p.coach, p.seat_no, bit_or(b.segment_mask) AS mask
+                SELECT b.journey_id, p.coach, p.seat_no, p.share, bit_or(b.segment_mask) AS mask
                 FROM booking.bookings b
                 JOIN booking.booking_passengers p ON p.booking_id = b.id
-                WHERE b.id = ANY(@ids) AND p.coach IS NOT NULL
-                GROUP BY b.journey_id, p.coach, p.seat_no
+                WHERE p.coach IS NOT NULL AND p.status IN ('{PassengerStatus.Confirmed}', '{PassengerStatus.Rac}')
+                  AND {(indexes is null
+                      ? "b.id = ANY(@ids)"
+                      : "(p.booking_id, p.\"index\") IN (SELECT * FROM unnest(@ids, @indexes))")}
+                GROUP BY b.journey_id, p.coach, p.seat_no, p.share
             ) x
-            WHERE s.journey_id = x.journey_id AND s.coach = x.coach AND s.seat_no = x.seat_no
+            WHERE s.journey_id = x.journey_id AND s.coach = x.coach AND s.seat_no = x.seat_no AND s.share = x.share
             """);
         release.Parameters.AddWithValue("ids", bookingIds.ToArray());
+        if (indexes is not null)
+        {
+            release.Parameters.Add(new NpgsqlParameter("indexes", NpgsqlDbType.Array | NpgsqlDbType.Smallint) { Value = indexes.ToArray() });
+        }
         await release.ExecuteNonQueryAsync(ct);
+    }
+
+    /// <summary>Frees one RAC half-berth (its holder has been given a whole berth).</summary>
+    public async Task ReleaseShareAsync(IDbContextTransaction tx, Guid journeyId, string coach, short seatNo, short share, long mask, CancellationToken ct)
+    {
+        await using var release = Command(tx, """
+            UPDATE booking.seat_inventory SET booked_mask = booked_mask & ~@mask
+            WHERE journey_id = @id AND coach = @coach AND seat_no = @seat AND share = @share
+            """);
+        release.Parameters.AddWithValue("id", journeyId);
+        release.Parameters.AddWithValue("coach", coach);
+        release.Parameters.AddWithValue("seat", seatNo);
+        release.Parameters.AddWithValue("share", share);
+        release.Parameters.AddWithValue("mask", mask);
+        await release.ExecuteNonQueryAsync(ct);
+    }
+
+    /// <summary>
+    /// Serialises queue changes (joining RAC/WL, promotion, renumbering) for
+    /// one class on one journey, until the transaction ends. Plain bookings
+    /// that find berths never take it, so it costs nothing on the fast path.
+    /// </summary>
+    public async Task LockQueueAsync(IDbContextTransaction tx, Guid journeyId, string travelClass, CancellationToken ct)
+    {
+        await using var command = Command(tx, "SELECT pg_advisory_xact_lock(hashtextextended(@key, 0))");
+        command.Parameters.AddWithValue("key", $"queue:{journeyId}:{travelClass}");
+        await command.ExecuteScalarAsync(ct);
+    }
+
+    public async Task<long> NextQueueNoAsync(IDbContextTransaction tx, CancellationToken ct)
+    {
+        await using var command = Command(tx, "SELECT nextval('booking.waitlist_queue')");
+        return (long)(await command.ExecuteScalarAsync(ct))!;
+    }
+
+    /// <summary>Passengers currently waiting (RAC or WL) per quota and status, on live bookings.</summary>
+    public async Task<IReadOnlyDictionary<(string Quota, string Status), int>> WaitingCountsAsync(
+        IDbContextTransaction? tx, Guid journeyId, string travelClass, CancellationToken ct)
+    {
+        var opened = tx is null;
+        if (opened)
+        {
+            await db.Database.OpenConnectionAsync(ct);
+        }
+        try
+        {
+            await using var query = Command(tx, $"""
+                SELECT b.quota, p.status, count(*)::int
+                FROM booking.bookings b
+                JOIN booking.booking_passengers p ON p.booking_id = b.id
+                WHERE b.journey_id = @id AND b.travel_class = @cls
+                  AND b.status IN ('{BookingStatus.PendingPayment}', '{BookingStatus.Confirmed}')
+                  AND p.status IN ('{PassengerStatus.Rac}', '{PassengerStatus.Waitlisted}')
+                GROUP BY b.quota, p.status
+                """);
+            query.Parameters.AddWithValue("id", journeyId);
+            query.Parameters.AddWithValue("cls", travelClass);
+            var result = new Dictionary<(string, string), int>();
+            await using var reader = await query.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                result[(reader.GetString(0), reader.GetString(1))] = reader.GetInt32(2);
+            }
+            return result;
+        }
+        finally
+        {
+            if (opened)
+            {
+                await db.Database.CloseConnectionAsync();
+            }
+        }
+    }
+
+    /// <summary>The waiting queue for one class on one journey: RAC first, then WL, oldest first.</summary>
+    public async Task<IReadOnlyList<WaitingPassenger>> WaitingAsync(IDbContextTransaction tx, Guid journeyId, string travelClass, int limit, CancellationToken ct)
+    {
+        await using var query = Command(tx, $"""
+            SELECT p.booking_id, p."index", p.status, p.coach, p.seat_no, p.share, p.berth_preference, b.segment_mask, b.quota
+            FROM booking.bookings b
+            JOIN booking.booking_passengers p ON p.booking_id = b.id
+            WHERE b.journey_id = @id AND b.travel_class = @cls
+              AND b.status IN ('{BookingStatus.PendingPayment}', '{BookingStatus.Confirmed}')
+              AND p.status IN ('{PassengerStatus.Rac}', '{PassengerStatus.Waitlisted}')
+            ORDER BY (p.status = '{PassengerStatus.Rac}') DESC, p.queue_no
+            LIMIT @limit
+            """);
+        query.Parameters.AddWithValue("id", journeyId);
+        query.Parameters.AddWithValue("cls", travelClass);
+        query.Parameters.AddWithValue("limit", limit);
+
+        var waiting = new List<WaitingPassenger>();
+        await using var reader = await query.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            waiting.Add(new WaitingPassenger(
+                reader.GetGuid(0), reader.GetInt16(1), reader.GetString(2),
+                reader.IsDBNull(3) ? null : reader.GetString(3),
+                reader.IsDBNull(4) ? null : reader.GetInt16(4),
+                reader.GetInt16(5),
+                reader.IsDBNull(6) ? null : reader.GetString(6),
+                reader.GetInt64(7), reader.GetString(8)));
+        }
+        return waiting;
+    }
+
+    /// <summary>Rewrites RAC and WL numbers so each queue reads 1, 2, 3... in queue order.</summary>
+    public async Task RenumberAsync(IDbContextTransaction tx, Guid journeyId, string travelClass, CancellationToken ct)
+    {
+        await using var update = Command(tx, $"""
+            UPDATE booking.booking_passengers p SET position = x.pos
+            FROM (
+                SELECT p2.booking_id, p2."index",
+                       row_number() OVER (PARTITION BY b.quota, p2.status ORDER BY p2.queue_no)::int AS pos
+                FROM booking.bookings b
+                JOIN booking.booking_passengers p2 ON p2.booking_id = b.id
+                WHERE b.journey_id = @id AND b.travel_class = @cls
+                  AND b.status IN ('{BookingStatus.PendingPayment}', '{BookingStatus.Confirmed}')
+                  AND p2.status IN ('{PassengerStatus.Rac}', '{PassengerStatus.Waitlisted}')
+            ) x
+            WHERE p.booking_id = x.booking_id AND p."index" = x."index" AND p.position IS DISTINCT FROM x.pos
+            """);
+        update.Parameters.AddWithValue("id", journeyId);
+        update.Parameters.AddWithValue("cls", travelClass);
+        await update.ExecuteNonQueryAsync(ct);
     }
 
     private NpgsqlCommand Command(IDbContextTransaction? tx, string sql)

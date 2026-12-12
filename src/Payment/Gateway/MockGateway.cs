@@ -15,6 +15,7 @@ public static class MockOrderStatus
     public const string Created = "created";
     public const string Paid = "paid";
     public const string Failed = "failed";
+    public const string PartiallyRefunded = "partially_refunded";
     public const string Refunded = "refunded";
 }
 
@@ -42,17 +43,20 @@ public sealed class MockPaymentGateway(PaymentDb db, TimeProvider clock) : IPaym
         return new GatewayOrder(order.Id, $"/pay/{order.Id}");
     }
 
-    public async Task<string> RefundAsync(string transactionId, decimal amount, CancellationToken ct)
+    public async Task<string> RefundAsync(string transactionId, decimal amount, string idempotencyKey, CancellationToken ct)
     {
+        // The caller holds a lock on its payment and records the refund under
+        // idempotencyKey in the same transaction, so the mock needn't track keys.
         var order = await db.MockGatewayOrders.FirstOrDefaultAsync(o => o.TransactionId == transactionId, ct)
             ?? throw new InvalidOperationException($"Unknown transaction {transactionId}.");
-        if (order.RefundId is null)
+        if (amount <= 0 || order.RefundedAmount + amount > order.Amount)
         {
-            order.RefundId = NewId("rfnd");
-            order.Status = MockOrderStatus.Refunded;
-            await db.SaveChangesAsync(ct);
+            throw new InvalidOperationException($"Refund of {amount} exceeds what is left of {transactionId}.");
         }
-        return order.RefundId;
+        order.RefundedAmount += amount;
+        order.Status = order.RefundedAmount == order.Amount ? MockOrderStatus.Refunded : MockOrderStatus.PartiallyRefunded;
+        await db.SaveChangesAsync(ct);
+        return NewId("rfnd");
     }
 
     internal static string NewId(string prefix) =>

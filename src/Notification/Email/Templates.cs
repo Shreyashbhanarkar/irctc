@@ -36,26 +36,15 @@ public static class Templates
 
     public static EmailMessage Ticket(BookingConfirmed b)
     {
-        var subject = $"Booking confirmed: PNR {b.Pnr}, {b.TrainNumber} {b.FromCode} to {b.ToCode} on {b.Departure.ToString("dd MMM", CultureInfo.InvariantCulture)}";
-
-        var rows = new StringBuilder();
-        foreach (var p in b.Passengers)
-        {
-            rows.Append(CultureInfo.InvariantCulture, $"""
-                <tr>
-                  <td style="{Cell}">{p.Number}</td>
-                  <td style="{Cell}"><strong>{E(p.Name)}</strong></td>
-                  <td style="{Cell}">{p.Age}</td>
-                  <td style="{Cell}">{E(Genders.GetValueOrDefault(p.Gender, p.Gender))}</td>
-                  <td style="{Cell}color:#1c6b3e;font-weight:700;">{E(p.Status)}</td>
-                  <td style="{Cell}">{E(Berth(p))}</td>
-                </tr>
-                """);
-        }
+        var allConfirmed = b.Passengers.All(p => p.Status == "CNF");
+        var subject = $"{(allConfirmed ? "Booking confirmed" : "Ticket booked")}: PNR {b.Pnr}, {b.TrainNumber} {b.FromCode} to {b.ToCode} on {b.Departure.ToString("dd MMM", CultureInfo.InvariantCulture)}";
+        var intro = allConfirmed
+            ? "Your booking is confirmed. Please carry a photo ID for every passenger."
+            : "Your ticket is booked. RAC passengers travel sharing a side-lower berth; waitlisted passengers move up as berths are cancelled, and we will email you when they do. Anyone still waitlisted when the chart is prepared, 4 hours before departure, is cancelled and refunded in full.";
 
         var html = Layout($"""
             <p style="margin:0 0 16px;">Dear {E(b.ContactName)},</p>
-            <p style="margin:0 0 20px;">Your booking is confirmed. Please carry a photo ID for every passenger.</p>
+            <p style="margin:0 0 20px;">{E(intro)}</p>
             <table role="presentation" width="100%" style="border-collapse:collapse;border:1px solid #dde1e7;border-radius:6px;">
               <tr>
                 <td style="padding:16px 20px;border-bottom:1px solid #eceef2;">
@@ -84,19 +73,13 @@ public static class Templates
                 </td>
               </tr>
             </table>
-            <table width="100%" style="margin-top:20px;border-collapse:collapse;font-size:13px;">
-              <tr style="background:#fafbfc;">
-                <th style="{Head}">#</th><th style="{Head}">Name</th><th style="{Head}">Age</th>
-                <th style="{Head}">Gender</th><th style="{Head}">Status</th><th style="{Head}">Coach / Berth</th>
-              </tr>
-              {rows}
-            </table>
+            {PassengerTable(b.Passengers)}
             """);
 
         var text = new StringBuilder()
             .AppendLine(CultureInfo.InvariantCulture, $"Dear {b.ContactName},")
             .AppendLine()
-            .AppendLine("Your booking is confirmed. Please carry a photo ID for every passenger.")
+            .AppendLine(intro)
             .AppendLine()
             .AppendLine(CultureInfo.InvariantCulture, $"PNR: {b.Pnr}")
             .AppendLine(CultureInfo.InvariantCulture, $"Train: {b.TrainNumber} {b.TrainName}")
@@ -104,12 +87,58 @@ public static class Templates
             .AppendLine(CultureInfo.InvariantCulture, $"To:   {b.ToName} ({b.ToCode}), arrives {Day(b.Arrival)} {b.Arrival.ToString("HH:mm", CultureInfo.InvariantCulture)}")
             .AppendLine(CultureInfo.InvariantCulture, $"Class {b.TravelClass}, quota {b.Quota}. Fare paid {Money(b.TotalFare)}.")
             .AppendLine();
-        foreach (var p in b.Passengers)
-        {
-            text.AppendLine(CultureInfo.InvariantCulture, $"{p.Number}. {p.Name}, {p.Age} {p.Gender}: {p.Status} {Berth(p)}");
-        }
+        PassengerLines(text, b.Passengers);
 
         return new EmailMessage(b.ContactName, b.ContactEmail, subject, html, text.ToString());
+    }
+
+    /// <summary>Waiting passengers moved up (WL to RAC, or to a confirmed berth).</summary>
+    public static EmailMessage StatusUpdate(BookingStatusChanged c)
+    {
+        var allConfirmed = c.Passengers.Where(p => p.Status != "CAN").All(p => p.Status == "CNF");
+        var subject = $"PNR {c.Pnr}: {(allConfirmed ? "all passengers now confirmed" : "waiting list has moved")}";
+        var intro = $"The status of your ticket for {c.TrainNumber} {c.TrainName}, {c.FromCode} to {c.ToCode} on {Day(c.Departure)}, has changed.";
+
+        var html = Layout($"""
+            <p style="margin:0 0 16px;">Dear {E(c.ContactName)},</p>
+            <p style="margin:0 0 4px;">{E(intro)}</p>
+            <p style="margin:0;font-size:13px;color:#535b68;">PNR {E(c.Pnr)} &middot; Class {E(c.TravelClass)}</p>
+            {PassengerTable(c.Passengers)}
+            """);
+        var text = new StringBuilder()
+            .AppendLine(CultureInfo.InvariantCulture, $"Dear {c.ContactName},")
+            .AppendLine()
+            .AppendLine(intro)
+            .AppendLine(CultureInfo.InvariantCulture, $"PNR {c.Pnr}, class {c.TravelClass}.")
+            .AppendLine();
+        PassengerLines(text, c.Passengers);
+        return new EmailMessage(c.ContactName, c.ContactEmail, subject, html, text.ToString());
+    }
+
+    /// <summary>Passengers cancelled, by the customer or at chart preparation.</summary>
+    public static EmailMessage Cancellation(BookingCancelled c)
+    {
+        var who = c.FullyCancelled ? "Your ticket has" : $"Passenger{(c.Passengers.Count == 1 ? "" : "s")} {string.Join(", ", c.Passengers)} on your ticket {(c.Passengers.Count == 1 ? "has" : "have")}";
+        var subject = $"Cancellation of PNR {c.Pnr}{(c.Refund > 0 ? $": {Money(c.Refund)} refund" : "")}";
+        var money = c.Refund > 0
+            ? $"{Money(c.Refund)} will be refunded to your original payment method (cancellation charges {Money(c.Charge)}). Banks usually show it within 5 to 7 working days."
+            : "No refund is due under the cancellation rules.";
+
+        var html = Layout($"""
+            <p style="margin:0 0 16px;">Dear {E(c.ContactName)},</p>
+            <p style="margin:0 0 16px;">{E(who)} been cancelled: PNR <strong>{E(c.Pnr)}</strong>, {E(c.TrainNumber)} {E(c.TrainName)} on {Day(c.Departure)}.</p>
+            <p style="margin:0 0 16px;">{E(c.Reason)}</p>
+            <p style="margin:0;">{E(money)}</p>
+            """);
+        var text = $"""
+            Dear {c.ContactName},
+
+            {who} been cancelled: PNR {c.Pnr}, {c.TrainNumber} {c.TrainName} on {Day(c.Departure)}.
+            {c.Reason}
+
+            {money}
+            """;
+        return new EmailMessage(c.ContactName, c.ContactEmail, subject, html, text);
     }
 
     public static EmailMessage Refund(PaymentRefunded r)
@@ -148,6 +177,45 @@ public static class Templates
           </table>
         </body></html>
         """;
+
+    private static string PassengerTable(IEnumerable<TicketPassenger> passengers)
+    {
+        var rows = new StringBuilder();
+        foreach (var p in passengers)
+        {
+            var colour = p.Status switch { "CNF" => "#1c6b3e", "CAN" => "#6b7482", _ => "#8a5a00" };
+            rows.Append(CultureInfo.InvariantCulture, $"""
+                <tr>
+                  <td style="{Cell}">{p.Number}</td>
+                  <td style="{Cell}"><strong>{E(p.Name)}</strong></td>
+                  <td style="{Cell}">{p.Age}</td>
+                  <td style="{Cell}">{E(Genders.GetValueOrDefault(p.Gender, p.Gender))}</td>
+                  <td style="{Cell}color:{colour};font-weight:700;">{E(Status(p))}</td>
+                  <td style="{Cell}">{E(Berth(p))}</td>
+                </tr>
+                """);
+        }
+        return $"""
+            <table width="100%" style="margin-top:20px;border-collapse:collapse;font-size:13px;">
+              <tr style="background:#fafbfc;">
+                <th style="{Head}">#</th><th style="{Head}">Name</th><th style="{Head}">Age</th>
+                <th style="{Head}">Gender</th><th style="{Head}">Status</th><th style="{Head}">Coach / Berth</th>
+              </tr>
+              {rows}
+            </table>
+            """;
+    }
+
+    private static void PassengerLines(StringBuilder text, IEnumerable<TicketPassenger> passengers)
+    {
+        foreach (var p in passengers)
+        {
+            text.AppendLine(CultureInfo.InvariantCulture, $"{p.Number}. {p.Name}, {p.Age} {p.Gender}: {Status(p)} {Berth(p)}");
+        }
+    }
+
+    /// <summary>"CNF", "RAC 3", "WL 12".</summary>
+    internal static string Status(TicketPassenger p) => p.Position is { } n ? $"{p.Status} {n}" : p.Status;
 
     private static string Berth(TicketPassenger p) =>
         p.Coach is null ? "-" : $"{p.Coach} / {p.Seat} / {Berths.GetValueOrDefault(p.Berth ?? "", p.Berth ?? "")}";

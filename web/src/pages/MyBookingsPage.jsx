@@ -5,6 +5,7 @@ import { formatFare, formatShortDate, formatTime } from '../lib/format.js'
 import { Alert } from '../components/Alert.jsx'
 import { Skeleton } from '../components/Skeleton.jsx'
 import { StatusBadge } from '../components/StatusBadge.jsx'
+import { ticketStatus } from '../lib/booking.js'
 import styles from './Booking.module.css'
 
 export function MyBookingsPage() {
@@ -60,7 +61,7 @@ export function MyBookingsPage() {
                       </Link>
                     </td>
                     <td>
-                      <StatusBadge status={b.status} />
+                      <StatusBadge status={ticketStatus(b)} />
                     </td>
                     <td>
                       <span className={`${styles.strong} num`}>{b.trainNumber}</span> <span className={`${styles.muted} ${styles.trainNameCell}`}>{b.trainName}</span>

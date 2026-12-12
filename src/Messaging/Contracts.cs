@@ -33,12 +33,18 @@ public sealed record BookingConfirmed(
     decimal TotalFare,
     IReadOnlyList<TicketPassenger> Passengers);
 
-public sealed record TicketPassenger(int Number, string Name, int Age, string Gender, string Status, string? Coach, int? Seat, string? Berth);
+/// <param name="Status">CNF, RAC, WL or CAN.</param>
+/// <param name="Position">RAC or WL number while waiting.</param>
+public sealed record TicketPassenger(int Number, string Name, int Age, string Gender, string Status, string? Coach, int? Seat, string? Berth, int? Position = null);
 
 /// <summary>Money arrived for a booking that can no longer be confirmed (hold expired or released): refund it.</summary>
 public sealed record BookingPaymentRejected(Guid PaymentId, Guid BookingId, string Pnr, string Reason);
 
-/// <summary>Money went back to the customer.</summary>
+/// <summary>
+/// Money went back to the customer.
+/// <paramref name="CancellationId"/> is set when the refund is for a ticket
+/// cancellation (the customer already has a cancellation email for it).
+/// </summary>
 public sealed record PaymentRefunded(
     Guid PaymentId,
     string Pnr,
@@ -46,4 +52,41 @@ public sealed record PaymentRefunded(
     string RefundId,
     string Reason,
     string ContactName,
-    string ContactEmail);
+    string ContactEmail,
+    Guid? CancellationId = null);
+
+/// <summary>
+/// Some or all passengers of a paid booking were cancelled, by the customer
+/// or automatically (still waitlisted when the chart was prepared).
+/// Payment refunds <paramref name="Refund"/>, keyed on <paramref name="CancellationId"/>.
+/// </summary>
+public sealed record BookingCancelled(
+    Guid CancellationId,
+    Guid BookingId,
+    string Pnr,
+    Guid? PaymentId,
+    decimal Refund,
+    decimal Charge,
+    string Reason,
+    bool FullyCancelled,
+    IReadOnlyList<int> Passengers,
+    string ContactName,
+    string ContactEmail,
+    string TrainNumber,
+    string TrainName,
+    DateTime Departure);
+
+/// <summary>Waiting passengers on a paid booking moved up (WL to RAC, RAC or WL to a confirmed berth).</summary>
+public sealed record BookingStatusChanged(
+    Guid ChangeId,
+    Guid BookingId,
+    string Pnr,
+    string ContactName,
+    string ContactEmail,
+    string TrainNumber,
+    string TrainName,
+    string FromCode,
+    string ToCode,
+    DateTime Departure,
+    string TravelClass,
+    IReadOnlyList<TicketPassenger> Passengers);

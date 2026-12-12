@@ -62,6 +62,9 @@ public class BookingApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         builder.UseSetting("Booking:SweepSeconds", "3600");
         builder.UseSetting("Inventory:Coaches:SL", "1");
         builder.UseSetting("Inventory:Coaches:3A", "2");
+        // No RAC berths unless a test asks for them: the seat counts stay round.
+        builder.UseSetting("Inventory:RacBerths:SL", "0");
+        builder.UseSetting("Inventory:RacBerths:3A", "0");
         foreach (var (key, value) in Settings)
         {
             builder.UseSetting(key, value);
@@ -137,5 +140,26 @@ public sealed class GeneralOnlyBookingApiFactory : BookingApiFactory
         ["Inventory:Quotas:TQ"] = "0",
         ["Inventory:Quotas:SS"] = "0",
         ["Inventory:Quotas:LD"] = "0",
+    };
+}
+
+/// <summary>
+/// One SL coach, all General quota, with 2 RAC berths (4 RAC places) and a
+/// waiting list of 3: small enough to fill in a test.
+/// 70 berths + 4 RAC + 3 WL.
+/// </summary>
+public sealed class WaitlistApiFactory : BookingApiFactory
+{
+    public const int Berths = 70;
+    public const int RacPlaces = 4;
+    public const int WaitlistLimit = 3;
+
+    protected override IReadOnlyDictionary<string, string> Settings { get; } = new Dictionary<string, string>
+    {
+        ["Inventory:Quotas:TQ"] = "0",
+        ["Inventory:Quotas:SS"] = "0",
+        ["Inventory:Quotas:LD"] = "0",
+        ["Inventory:RacBerths:SL"] = "2",
+        ["Booking:WaitlistLimit"] = "3",
     };
 }

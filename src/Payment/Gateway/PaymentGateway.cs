@@ -28,8 +28,13 @@ public interface IPaymentGateway
 {
     Task<GatewayOrder> CreateOrderAsync(decimal amount, string reference, string returnUrl, CancellationToken ct);
 
-    /// <returns>The provider's refund id. Refunding the same transaction twice returns the same id.</returns>
-    Task<string> RefundAsync(string transactionId, decimal amount, CancellationToken ct);
+    /// <summary>
+    /// Gives back <paramref name="amount"/> (all or part) of a captured payment.
+    /// <paramref name="idempotencyKey"/> is sent to the provider so a retried
+    /// call cannot refund twice.
+    /// </summary>
+    /// <returns>The provider's refund id.</returns>
+    Task<string> RefundAsync(string transactionId, decimal amount, string idempotencyKey, CancellationToken ct);
 }
 
 /// <summary>Body of a provider webhook.</summary>

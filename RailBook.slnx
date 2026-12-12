@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Booking/RailBook.Booking.csproj" />
+    <Project Path="src/Booking.Worker/RailBook.Booking.Worker.csproj" />
     <Project Path="src/BuildingBlocks/RailBook.BuildingBlocks.csproj" />
     <Project Path="src/Catalog/RailBook.Catalog.csproj" />
     <Project Path="src/Messaging/RailBook.Messaging.csproj" />

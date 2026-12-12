@@ -19,8 +19,8 @@ public sealed class BookingApiTests(BookingApiFactory factory) : IClassFixture<B
     private static object Passenger(string name = "Asha Verma", int age = 34, string gender = "F", string? pref = null) =>
         new { name, age, gender, berthPreference = pref };
 
-    private static object Request(DateOnly date, string from = "AAA", string to = "EEE", string cls = "SL", string quota = "GN", string train = "10001", params object[] passengers) =>
-        new { train, date = BookingApiFactory.Iso(date), from, to, @class = cls, quota, passengers = passengers.Length == 0 ? [Passenger()] : passengers };
+    private static object Request(DateOnly date, string from = "AAA", string to = "EEE", string cls = "SL", string quota = "GN", string train = "10001", bool onlyIfConfirmed = false, params object[] passengers) =>
+        new { train, date = BookingApiFactory.Iso(date), from, to, @class = cls, quota, onlyIfConfirmed, passengers = passengers.Length == 0 ? [Passenger()] : passengers };
 
     private static async Task<HttpResponseMessage> Book(HttpClient client, object request, string? key = null)
     {
@@ -151,9 +151,14 @@ public sealed class BookingApiTests(BookingApiFactory factory) : IClassFixture<B
         Assert.Equal(0, await Available(date, "BBB", "DDD"));
         Assert.Equal(general, await Available(date, "CCC", "EEE"));
 
-        var overlapping = await Book(client, Request(date, "BBB", "DDD"));
+        var overlapping = await Book(client, Request(date, "BBB", "DDD", onlyIfConfirmed: true));
         Assert.Equal(HttpStatusCode.Conflict, overlapping.StatusCode);
         Assert.Equal("not_available", await Code(overlapping));
+
+        // Without "only if confirmed" the same request joins the waiting list instead.
+        var waitlisted = await Json(await Book(client, Request(date, "BBB", "DDD")));
+        Assert.Equal("WL", waitlisted.GetProperty("passengers")[0].GetProperty("status").GetString());
+        Assert.Equal(1, waitlisted.GetProperty("passengers")[0].GetProperty("position").GetInt32());
         Assert.Equal(HttpStatusCode.Created, (await Book(client, Request(date, "CCC", "EEE"))).StatusCode);
     }
 

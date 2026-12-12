@@ -10,10 +10,10 @@ namespace RailBook.Payment.Endpoints;
 
 public sealed record StartPaymentRequest(string Pnr);
 
-public sealed record PaymentResponse(Guid Id, string Pnr, decimal Amount, string Currency, string Status, string? CheckoutUrl, string? FailureReason, DateTimeOffset CreatedAt, DateTimeOffset? PaidAt, DateTimeOffset? RefundedAt)
+public sealed record PaymentResponse(Guid Id, string Pnr, decimal Amount, decimal RefundedAmount, string Currency, string Status, string? CheckoutUrl, string? FailureReason, DateTimeOffset CreatedAt, DateTimeOffset? PaidAt, DateTimeOffset? RefundedAt)
 {
     public static PaymentResponse Of(Data.Payment p) => new(
-        p.Id, p.Pnr, p.Amount, p.Currency, p.Status,
+        p.Id, p.Pnr, p.Amount, p.RefundedAmount, p.Currency, p.Status,
         p.Status == Data.PaymentStatus.Created ? $"/pay/{p.GatewayOrderId}" : null,
         p.FailureReason, p.CreatedAt, p.PaidAt, p.RefundedAt);
 }

@@ -16,6 +16,9 @@ namespace RailBook.Booking.Bookings;
 
 public sealed record BookingResult(Reservation Booking, bool Replayed);
 
+/// <summary>A passenger's place when no berth was free: a RAC half-berth or a waitlist number.</summary>
+public sealed record QueuePlace(string Status, int Position, long QueueNo, AllocatedSeat? Seat);
+
 /// <summary>The signed-in user making a booking, as identified by their access token.</summary>
 public sealed record Customer(Guid Id, string Name, string Email);
 
@@ -35,8 +38,13 @@ public sealed partial class BookingService(
         var quote = await catalog.QuoteAsync(train, from, to, date, travelClass, ct);
         var mask = SegmentMask.For(quote.FromIndex, quote.ToIndex);
         var free = await inventory.AvailabilityAsync(quote, mask, ct);
+        var journeyId = await inventory.FindJourneyAsync(quote.Number, quote.RunDate, ct);
+        var waiting = journeyId is { } id
+            ? await inventory.WaitingCountsAsync(null, id, quote.TravelClass, ct)
+            : new Dictionary<(string, string), int>();
         var now = clock.GetUtcNow();
         var tatkalOpens = BookingRules.TatkalOpensAt(quote);
+        var limit = options.Value.WaitlistLimit;
 
         var quotas = Quotas.All
             .Where(q => CoachLayouts.Offers(quote.TravelClass, q) && free.ContainsKey(q))
@@ -45,7 +53,13 @@ public sealed partial class BookingService(
                 var tatkal = q == Quotas.Tatkal;
                 var fare = quote.Fare + (tatkal ? BookingRules.TatkalCharge(quote.TravelClass, quote.Fare) : 0);
                 var open = !tatkal || now >= tatkalOpens;
-                return new QuotaAvailability(q, Quotas.Names[q], free[q], fare, open, tatkal ? tatkalOpens : null);
+                var rac = q == Quotas.General ? free.GetValueOrDefault(Quotas.Rac) : 0;
+                var wl = waiting.GetValueOrDefault((q, PassengerStatus.Waitlisted));
+                var status = free[q] > 0 ? "AVAILABLE"
+                    : rac > 0 ? "RAC"
+                    : Quotas.HasWaitlist(q) && wl < limit ? "WL"
+                    : "REGRET";
+                return new QuotaAvailability(q, Quotas.Names[q], free[q], fare, open, tatkal ? tatkalOpens : null, status, rac, wl);
             })
             .ToList();
 
@@ -79,16 +93,21 @@ public sealed partial class BookingService(
         for (var attempt = 1; ; attempt++)
         {
             var (tx, seats) = await ClaimSeatsAsync(journeyId, quote.TravelClass, request.Quota, mask, groups, ct);
+            IReadOnlyList<QueuePlace> places = [];
+            if (seats.Count < request.Passengers.Count)
+            {
+                await tx.DisposeAsync(); // rolls back the partial claim
+                if (request.OnlyIfConfirmed || !Quotas.HasWaitlist(request.Quota))
+                {
+                    throw NotAvailable(request, quote);
+                }
+                (tx, seats, places) = await ClaimWithQueueAsync(journeyId, quote, request, mask, groups, ct);
+            }
+
             await using var _ = tx;
             try
             {
-                if (seats.Count < request.Passengers.Count)
-                {
-                    await tx.RollbackAsync(ct);
-                    throw NotAvailable(request, quote);
-                }
-
-                var booking = Build(customer, idempotencyKey, hash, request, quote, journeyId, mask, seats, now);
+                var booking = Build(customer, idempotencyKey, hash, request, quote, journeyId, mask, seats, places, now);
                 db.Bookings.Add(booking);
                 await db.SaveChangesAsync(ct);
                 await tx.CommitAsync(ct);
@@ -125,7 +144,7 @@ public sealed partial class BookingService(
     {
         var needed = groups.Sum(g => g.Count);
         var tx = await db.Database.BeginTransactionAsync(ct);
-        var seats = await ClaimGroupsAsync(tx, skipLocked: true);
+        var seats = await ClaimGroupsAsync(tx, journeyId, travelClass, quota, mask, groups, skipLocked: true, ct);
         if (seats.Count == needed)
         {
             return (tx, seats);
@@ -137,34 +156,99 @@ public sealed partial class BookingService(
             tx = await db.Database.BeginTransactionAsync(ct);
             try
             {
-                return (tx, await ClaimGroupsAsync(tx, skipLocked: false));
+                return (tx, await ClaimGroupsAsync(tx, journeyId, travelClass, quota, mask, groups, skipLocked: false, ct));
             }
             catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.DeadlockDetected && attempt < MaxAttempts)
             {
                 // Postgres chose us as the victim; the other claim goes ahead.
             }
         }
+    }
 
-        async Task<IReadOnlyList<AllocatedSeat>> ClaimGroupsAsync(IDbContextTransaction transaction, bool skipLocked)
+    private async Task<IReadOnlyList<AllocatedSeat>> ClaimGroupsAsync(
+        IDbContextTransaction tx, Guid journeyId, string travelClass, string quota, long mask,
+        IReadOnlyList<(string? Berth, int Count)> groups, bool skipLocked, CancellationToken ct)
+    {
+        var claimed = new List<AllocatedSeat>(groups.Sum(g => g.Count));
+        foreach (var (berth, count) in groups)
         {
-            var claimed = new List<AllocatedSeat>(needed);
-            foreach (var (berth, count) in groups)
+            var near = claimed.Select(c => c.Coach).Distinct().ToList();
+            var got = await inventory.ClaimAsync(tx, journeyId, travelClass, quota, mask, count, berth, near, skipLocked, ct);
+            claimed.AddRange(got);
+            if (got.Count < count)
             {
-                var near = claimed.Select(c => c.Coach).Distinct().ToList();
-                var got = await inventory.ClaimAsync(transaction, journeyId, travelClass, quota, mask, count, berth, near, skipLocked, ct);
-                claimed.AddRange(got);
-                if (got.Count < count)
-                {
-                    break;
-                }
+                break;
             }
-            return claimed;
+        }
+        return claimed;
+    }
+
+    /// <summary>
+    /// The class is (nearly) full: under the journey's queue lock, take what
+    /// berths there are, then RAC half-berths (General quota), then waitlist
+    /// places, up to the waitlist limit. The queue lock is taken first, before
+    /// any row lock, the same order every queue change uses.
+    /// </summary>
+    private async Task<(IDbContextTransaction Tx, IReadOnlyList<AllocatedSeat> Seats, IReadOnlyList<QueuePlace> Places)> ClaimWithQueueAsync(
+        Guid journeyId, JourneyQuote quote, CreateBookingRequest request, long mask, IReadOnlyList<(string? Berth, int Count)> groups, CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            var tx = await db.Database.BeginTransactionAsync(ct);
+            try
+            {
+                await inventory.LockQueueAsync(tx, journeyId, quote.TravelClass, ct);
+                var seats = await ClaimGroupsAsync(tx, journeyId, quote.TravelClass, request.Quota, mask, groups, skipLocked: false, ct);
+                var shortfall = request.Passengers.Count - seats.Count;
+                if (shortfall == 0)
+                {
+                    return (tx, seats, []);
+                }
+
+                var waiting = await inventory.WaitingCountsAsync(tx, journeyId, quote.TravelClass, ct);
+                var places = new List<QueuePlace>(shortfall);
+
+                if (request.Quota == Quotas.General && SeatPlan.HasRac(CoachLayouts.ByClass[quote.TravelClass]))
+                {
+                    var near = seats.Select(x => x.Coach).Distinct().ToList();
+                    var rac = await inventory.ClaimAsync(tx, journeyId, quote.TravelClass, Quotas.Rac, mask, shortfall, null, near, skipLocked: false, ct);
+                    var position = waiting.GetValueOrDefault((Quotas.General, PassengerStatus.Rac));
+                    foreach (var half in rac)
+                    {
+                        places.Add(new QueuePlace(PassengerStatus.Rac, ++position, await inventory.NextQueueNoAsync(tx, ct), half));
+                    }
+                }
+
+                var wl = waiting.GetValueOrDefault((request.Quota, PassengerStatus.Waitlisted));
+                var remaining = shortfall - places.Count;
+                if (remaining > 0 && wl + remaining > options.Value.WaitlistLimit)
+                {
+                    throw AppException.Conflict("waitlist_full",
+                        $"No berths are left and the {Quotas.Names[request.Quota]} quota waiting list for {quote.TravelClass} is full.");
+                }
+                for (var i = 0; i < remaining; i++)
+                {
+                    places.Add(new QueuePlace(PassengerStatus.Waitlisted, ++wl, await inventory.NextQueueNoAsync(tx, ct), null));
+                }
+                return (tx, seats, places);
+            }
+            catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.DeadlockDetected && attempt < MaxAttempts)
+            {
+                await tx.DisposeAsync();
+            }
+            catch
+            {
+                await tx.DisposeAsync();
+                throw;
+            }
         }
     }
 
     public async Task<IReadOnlyList<Reservation>> ListAsync(Guid userId, CancellationToken ct) =>
         await db.Bookings.AsNoTracking()
             .Include(b => b.Passengers)
+            .Include(b => b.Cancellations)
+            .AsSplitQuery()
             .Where(b => b.UserId == userId)
             .OrderByDescending(b => b.CreatedAt)
             .Take(50)
@@ -174,6 +258,8 @@ public sealed partial class BookingService(
     {
         var booking = await db.Bookings.AsNoTracking()
             .Include(b => b.Passengers)
+            .Include(b => b.Cancellations)
+            .AsSplitQuery()
             .FirstOrDefaultAsync(b => b.Pnr == pnr, ct);
 
         // Someone else's PNR looks exactly like a missing one.
@@ -235,8 +321,15 @@ public sealed partial class BookingService(
         b.TrainNumber, b.TrainName, b.FromCode, b.FromName, b.ToCode, b.ToName,
         b.Departure, b.Arrival, b.TravelClass, b.Quota, b.TotalFare,
         b.Passengers.OrderBy(p => p.Index)
-            .Select(p => new TicketPassenger(p.Index, p.Name, p.Age, p.Gender, PassengerStatus.Confirmed, p.Coach, p.SeatNo, p.Berth))
+            .Select(TicketPassenger)
             .ToList());
+
+    private static TicketPassenger TicketPassenger(Passenger p) => new(
+        p.Index, p.Name, p.Age, p.Gender, p.Status,
+        p.Status is PassengerStatus.Confirmed or PassengerStatus.Rac ? p.Coach : null,
+        p.Status is PassengerStatus.Confirmed or PassengerStatus.Rac ? p.SeatNo : null,
+        p.Status is PassengerStatus.Confirmed or PassengerStatus.Rac ? p.Berth : null,
+        p.Position);
 
     /// <summary>Gives up a held (unpaid) booking and frees its seats at once.</summary>
     public async Task<Reservation> ReleaseAsync(string pnr, Guid ownerId, CancellationToken ct)
@@ -270,26 +363,289 @@ public sealed partial class BookingService(
     /// Moves held bookings to a closed status and frees their seats in one
     /// transaction. Only rows still on hold (and, for expiry, past deadline)
     /// are touched, so a concurrent confirm and expire can never both win.
+    /// Freed berths go to the waiting queue in the same transaction.
     /// </summary>
     private async Task<IReadOnlyList<Guid>> CloseHeldAsync(IReadOnlyList<Guid> ids, string status, DateTimeOffset? expiredBy, CancellationToken ct)
     {
         var now = clock.GetUtcNow();
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var queues = await QueuesOfAsync(ids, ct);
 
-        // Lock and claim the rows; SKIP LOCKED lets several sweepers share the work.
-        var closed = await inventory.LockHeldAsync(tx, ids, expiredBy, ct);
-
-        if (closed.Count > 0)
+        return await InQueueTransactionAsync(queues, async tx =>
         {
-            await inventory.ReleaseAsync(tx, closed, ct);
+            // Lock and claim the rows; SKIP LOCKED lets several sweepers share the work.
+            var closed = await inventory.LockHeldAsync(tx, ids, expiredBy, ct);
+            if (closed.Count == 0)
+            {
+                return closed;
+            }
+
+            await inventory.ReleaseAsync(tx, closed, null, ct);
             await db.Bookings.Where(b => closed.Contains(b.Id))
                 .ExecuteUpdateAsync(s => s.SetProperty(b => b.Status, status).SetProperty(b => b.ClosedAt, now), ct);
             await db.Set<Passenger>().Where(p => closed.Contains(p.BookingId))
-                .ExecuteUpdateAsync(s => s.SetProperty(p => p.Status, PassengerStatus.Released), ct);
+                .ExecuteUpdateAsync(s => s.SetProperty(p => p.Status, PassengerStatus.Released).SetProperty(p => p.Position, (int?)null), ct);
+
+            foreach (var (journeyId, travelClass) in queues)
+            {
+                await PromoteAsync(tx, journeyId, travelClass, ct);
+            }
+            return closed;
+        }, ct);
+    }
+
+    /// <summary>Gives freed berths to waiting passengers on every queue with someone waiting (a safety net run by the worker).</summary>
+    public async Task<int> PromoteWaitingAsync(int maxQueues, CancellationToken ct)
+    {
+        var today = DateOnly.FromDateTime(clock.GetUtcNow().ToOffset(TimeSpan.FromHours(5.5)).DateTime);
+        var queues = await db.Bookings.AsNoTracking()
+            .Where(b => (b.Status == BookingStatus.PendingPayment || b.Status == BookingStatus.Confirmed) && b.RunDate >= today.AddDays(-2)
+                && b.Passengers.Any(p => p.Status == PassengerStatus.Rac || p.Status == PassengerStatus.Waitlisted))
+            .Select(b => new { b.JourneyId, b.TravelClass })
+            .Distinct()
+            .Take(maxQueues)
+            .ToListAsync(ct);
+
+        var promoted = 0;
+        foreach (var q in queues)
+        {
+            promoted += await InQueueTransactionAsync([(q.JourneyId, q.TravelClass)], tx => PromoteAsync(tx, q.JourneyId, q.TravelClass, ct), ct);
+        }
+        return promoted;
+    }
+
+    /// <summary>
+    /// Moves waiting passengers up while berths are free for their leg: RAC
+    /// first, then WL (to a berth, or to RAC in General quota), oldest first.
+    /// Seats other transactions are claiming are skipped, never waited for;
+    /// the worker's periodic pass picks up anything missed. Caller holds the
+    /// queue lock. Paid bookings that changed get a status update event.
+    /// </summary>
+    private async Task<int> PromoteAsync(IDbContextTransaction tx, Guid journeyId, string travelClass, CancellationToken ct)
+    {
+        var hasRac = SeatPlan.HasRac(CoachLayouts.ByClass[travelClass]);
+        var changed = new HashSet<Guid>();
+        var moves = 0;
+
+        foreach (var w in await inventory.WaitingAsync(tx, journeyId, travelClass, 500, ct))
+        {
+            var berth = await ClaimOneAsync(tx, journeyId, travelClass, w.Quota, w.SegmentMask, w.BerthPreference, ct);
+            if (berth is not null)
+            {
+                if (w.Status == PassengerStatus.Rac && w.Coach is not null && w.SeatNo is { } seatNo)
+                {
+                    await inventory.ReleaseShareAsync(tx, journeyId, w.Coach, seatNo, w.Share, w.SegmentMask, ct);
+                }
+                await MovePassengerAsync(w, PassengerStatus.Confirmed, berth, ct);
+            }
+            else if (w.Status == PassengerStatus.Waitlisted && w.Quota == Quotas.General && hasRac
+                && await ClaimOneAsync(tx, journeyId, travelClass, Quotas.Rac, w.SegmentMask, null, ct) is { } half)
+            {
+                await MovePassengerAsync(w, PassengerStatus.Rac, half, ct);
+            }
+            else
+            {
+                continue;
+            }
+            changed.Add(w.BookingId);
+            moves++;
         }
 
-        await tx.CommitAsync(ct);
-        return closed;
+        await inventory.RenumberAsync(tx, journeyId, travelClass, ct);
+
+        if (changed.Count > 0)
+        {
+            var paid = await db.Bookings.AsNoTracking().Include(b => b.Passengers)
+                .Where(b => changed.Contains(b.Id) && b.Status == BookingStatus.Confirmed)
+                .ToListAsync(ct);
+            foreach (var b in paid)
+            {
+                await publish.Publish(new BookingStatusChanged(
+                    Guid.CreateVersion7(), b.Id, b.Pnr, b.ContactName, b.ContactEmail, b.TrainNumber, b.TrainName,
+                    b.FromCode, b.ToCode, b.Departure, b.TravelClass,
+                    b.Passengers.OrderBy(p => p.Index).Select(TicketPassenger).ToList()), ct);
+            }
+            LogPromoted(logger, moves, journeyId, travelClass);
+        }
+        return moves;
+    }
+
+    private async Task<AllocatedSeat?> ClaimOneAsync(IDbContextTransaction tx, Guid journeyId, string travelClass, string quota, long mask, string? berth, CancellationToken ct)
+    {
+        var got = await inventory.ClaimAsync(tx, journeyId, travelClass, quota, mask, 1, berth, [], skipLocked: true, ct);
+        return got.Count > 0 ? got[0] : null;
+    }
+
+    private Task<int> MovePassengerAsync(WaitingPassenger w, string status, AllocatedSeat seat, CancellationToken ct) =>
+        db.Set<Passenger>()
+            .Where(p => p.BookingId == w.BookingId && p.Index == w.Index && p.Status == w.Status)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(p => p.Status, status)
+                .SetProperty(p => p.Coach, seat.Coach)
+                .SetProperty(p => p.SeatNo, seat.SeatNo)
+                .SetProperty(p => p.Berth, seat.Berth)
+                .SetProperty(p => p.Share, seat.Share)
+                .SetProperty(p => p.Position, (int?)null), ct);
+
+    /// <summary>What cancelling these passengers (all still travelling, if none given) would refund.</summary>
+    public async Task<(Reservation Booking, CancellationQuote Quote)> QuoteCancellationAsync(string pnr, Guid ownerId, IReadOnlyCollection<int>? numbers, CancellationToken ct)
+    {
+        var booking = await GetAsync(pnr, ownerId, ct);
+        var chosen = Cancellable(booking, numbers);
+        return (booking, CancellationRules.Quote(booking, chosen, clock.GetUtcNow(), TimeSpan.FromHours(options.Value.ChartHours)));
+    }
+
+    /// <summary>Cancels passengers of a paid booking, frees their berths for the queue, and asks payment to refund.</summary>
+    public async Task<Reservation> CancelAsync(string pnr, Guid ownerId, IReadOnlyCollection<int>? numbers, CancellationToken ct)
+    {
+        var (booking, _) = await QuoteCancellationAsync(pnr, ownerId, numbers, ct);
+        var indexes = Cancellable(booking, numbers).Select(p => p.Index).ToList();
+        var chartLead = TimeSpan.FromHours(options.Value.ChartHours);
+        await CancelPassengersAsync(booking, indexes, "Cancelled by the customer.",
+            (fresh, passengers) => CancellationRules.Quote(fresh, passengers, clock.GetUtcNow(), chartLead), ct);
+        return await GetAsync(pnr, ownerId, ct);
+    }
+
+    /// <summary>
+    /// Chart preparation: passengers of paid bookings still waitlisted this
+    /// close to departure will not travel, so they are cancelled and refunded
+    /// in full. RAC passengers travel (sharing a berth) and keep their place.
+    /// </summary>
+    public async Task<int> PrepareChartsAsync(int batchSize, CancellationToken ct)
+    {
+        var horizon = clock.GetUtcNow().AddHours(options.Value.ChartHours).ToOffset(TimeSpan.FromHours(5.5)).DateTime;
+        var due = await db.Bookings.AsNoTracking()
+            .Include(b => b.Passengers)
+            .Where(b => b.Status == BookingStatus.Confirmed && b.Departure <= horizon
+                && b.Passengers.Any(p => p.Status == PassengerStatus.Waitlisted))
+            .OrderBy(b => b.Departure)
+            .Take(batchSize)
+            .ToListAsync(ct);
+
+        foreach (var booking in due)
+        {
+            var waitlisted = booking.Passengers.Where(p => p.Status == PassengerStatus.Waitlisted).Select(p => p.Index).ToList();
+            await CancelPassengersAsync(booking, waitlisted, "Still waitlisted when the reservation chart was prepared; refunded in full.",
+                CancellationRules.ChartRefund, ct);
+        }
+        return due.Count;
+    }
+
+    private static List<Passenger> Cancellable(Reservation booking, IReadOnlyCollection<int>? numbers)
+    {
+        if (booking.Status != BookingStatus.Confirmed)
+        {
+            throw AppException.Conflict("not_cancellable", booking.Status switch
+            {
+                BookingStatus.PendingPayment => "This booking hasn't been paid for. Release the hold instead.",
+                BookingStatus.Cancelled => "This ticket has already been cancelled.",
+                _ => "This booking is closed.",
+            });
+        }
+
+        var active = booking.Passengers.Where(p => PassengerStatus.Active.Contains(p.Status)).ToList();
+        if (numbers is null || numbers.Count == 0)
+        {
+            return active;
+        }
+
+        var unknown = numbers.FirstOrDefault(n => booking.Passengers.All(p => p.Index != n));
+        if (unknown != 0)
+        {
+            throw AppException.Validation("unknown_passenger", $"This booking has no passenger {unknown}.");
+        }
+        var chosen = active.Where(p => numbers.Contains(p.Index)).ToList();
+        if (chosen.Count != numbers.Distinct().Count())
+        {
+            throw AppException.Conflict("already_cancelled", "Some of these passengers have already been cancelled.");
+        }
+        return chosen;
+    }
+
+    private async Task CancelPassengersAsync(
+        Reservation booking, List<short> indexes, string reason,
+        Func<Reservation, IReadOnlyCollection<Passenger>, CancellationQuote> price, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        await InQueueTransactionAsync([(booking.JourneyId, booking.TravelClass)], async tx =>
+        {
+            // Re-read under a row lock: a concurrent cancellation of the same passengers must lose.
+            await db.Database.ExecuteSqlAsync($"SELECT 1 FROM booking.bookings WHERE id = {booking.Id} FOR UPDATE", ct);
+            var fresh = await db.Bookings.AsNoTracking().Include(b => b.Passengers).FirstAsync(b => b.Id == booking.Id, ct);
+            var passengers = fresh.Passengers.Where(p => indexes.Contains(p.Index) && PassengerStatus.Active.Contains(p.Status)).ToList();
+            if (fresh.Status != BookingStatus.Confirmed || passengers.Count != indexes.Count)
+            {
+                throw AppException.Conflict("already_cancelled", "Some of these passengers have already been cancelled.");
+            }
+            var quote = price(fresh, passengers);
+
+            await inventory.ReleaseAsync(tx, indexes.Select(_ => fresh.Id).ToList(), indexes, ct);
+            await db.Set<Passenger>()
+                .Where(p => p.BookingId == fresh.Id && indexes.Contains(p.Index))
+                .ExecuteUpdateAsync(s => s.SetProperty(p => p.Status, PassengerStatus.Cancelled).SetProperty(p => p.Position, (int?)null), ct);
+
+            var fully = fresh.Passengers.Count(p => PassengerStatus.Active.Contains(p.Status)) == passengers.Count;
+            await db.Bookings.Where(b => b.Id == fresh.Id).ExecuteUpdateAsync(s => s
+                .SetProperty(b => b.RefundedAmount, b => b.RefundedAmount + quote.Refund)
+                .SetProperty(b => b.Status, b => fully ? BookingStatus.Cancelled : b.Status)
+                .SetProperty(b => b.ClosedAt, b => fully ? now : b.ClosedAt), ct);
+
+            var cancellation = new Cancellation
+            {
+                BookingId = fresh.Id,
+                Passengers = indexes.Select(i => (int)i).Order().ToArray(),
+                Charge = quote.Charge,
+                Refund = quote.Refund,
+                Reason = reason,
+                CreatedAt = now,
+            };
+            db.Cancellations.Add(cancellation);
+
+            await publish.Publish(new BookingCancelled(
+                cancellation.Id, fresh.Id, fresh.Pnr, fresh.PaymentId, quote.Refund, quote.Charge, reason, fully,
+                cancellation.Passengers, fresh.ContactName, fresh.ContactEmail, fresh.TrainNumber, fresh.TrainName, fresh.Departure), ct);
+
+            await PromoteAsync(tx, fresh.JourneyId, fresh.TravelClass, ct);
+            LogCancelled(logger, fresh.Pnr, cancellation.Passengers.Length, quote.Refund);
+            return 0;
+        }, ct);
+    }
+
+    private async Task<List<(Guid JourneyId, string TravelClass)>> QueuesOfAsync(IReadOnlyList<Guid> ids, CancellationToken ct) =>
+        (await db.Bookings.AsNoTracking()
+            .Where(b => ids.Contains(b.Id))
+            .Select(b => new { b.JourneyId, b.TravelClass })
+            .Distinct()
+            .ToListAsync(ct))
+        .Select(q => (q.JourneyId, q.TravelClass))
+        .OrderBy(q => q.JourneyId).ThenBy(q => q.TravelClass, StringComparer.Ordinal)
+        .ToList();
+
+    /// <summary>
+    /// Runs <paramref name="work"/> in a transaction that holds the queue locks
+    /// of <paramref name="queues"/> (taken first, in a fixed order), saves the
+    /// outbox messages it published and commits. Deadlocks are retried.
+    /// </summary>
+    private async Task<T> InQueueTransactionAsync<T>(IReadOnlyList<(Guid JourneyId, string TravelClass)> queues, Func<IDbContextTransaction, Task<T>> work, CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            try
+            {
+                foreach (var (journeyId, travelClass) in queues)
+                {
+                    await inventory.LockQueueAsync(tx, journeyId, travelClass, ct);
+                }
+                var result = await work(tx);
+                await db.SaveChangesAsync(ct); // outbox messages and new rows
+                await tx.CommitAsync(ct);
+                return result;
+            }
+            catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.DeadlockDetected && attempt < MaxAttempts)
+            {
+                db.ChangeTracker.Clear();
+            }
+        }
     }
 
     private Task<Reservation?> FindByKeyAsync(Guid userId, string key, CancellationToken ct) =>
@@ -305,7 +661,7 @@ public sealed partial class BookingService(
 
     private Reservation Build(
         Customer customer, string key, string hash, CreateBookingRequest request, JourneyQuote quote,
-        Guid journeyId, long mask, IReadOnlyList<AllocatedSeat> seats, DateTimeOffset now)
+        Guid journeyId, long mask, IReadOnlyList<AllocatedSeat> seats, IReadOnlyList<QueuePlace> places, DateTimeOffset now)
     {
         var tatkal = request.Quota == Quotas.Tatkal ? BookingRules.TatkalCharge(quote.TravelClass, quote.Fare) : 0;
         var booking = new Reservation
@@ -340,23 +696,36 @@ public sealed partial class BookingService(
             HoldExpiresAt = now.AddMinutes(options.Value.HoldMinutes),
         };
 
-        foreach (var (passenger, seat) in AssignSeats(request.Passengers, seats))
+        // With a shortfall, the first passengers get the berths and the rest queue in order.
+        var seated = request.Passengers.Take(seats.Count).ToList();
+        foreach (var (passenger, seat) in AssignSeats(seated, seats))
         {
-            booking.Passengers.Add(new Passenger
-            {
-                Index = (short)(booking.Passengers.Count + 1),
-                Name = passenger.Name.Trim(),
-                Age = (short)passenger.Age,
-                Gender = passenger.Gender,
-                BerthPreference = passenger.BerthPreference,
-                Coach = seat.Coach,
-                SeatNo = seat.SeatNo,
-                Berth = seat.Berth,
-                Status = PassengerStatus.Confirmed,
-            });
+            booking.Passengers.Add(NewPassenger(booking, passenger, PassengerStatus.Confirmed, seat, null, null));
+        }
+        foreach (var (passenger, place) in request.Passengers.Skip(seats.Count).Zip(places))
+        {
+            booking.Passengers.Add(NewPassenger(booking, passenger, place.Status, place.Seat, place.Position, place.QueueNo));
         }
         return booking;
     }
+
+    private static Passenger NewPassenger(Reservation booking, PassengerRequest p, string status, AllocatedSeat? seat, int? position, long? queueNo) => new()
+    {
+        Index = (short)(booking.Passengers.Count + 1),
+        Name = p.Name.Trim(),
+        Age = (short)p.Age,
+        Gender = p.Gender,
+        BerthPreference = p.BerthPreference,
+        Coach = seat?.Coach,
+        SeatNo = seat?.SeatNo,
+        Berth = seat?.Berth,
+        Share = seat?.Share ?? 0,
+        Status = status,
+        Position = position,
+        BookedStatus = status,
+        BookedPosition = position,
+        QueueNo = queueNo,
+    };
 
     /// <summary>
     /// Seats were claimed per preference group; passengers with a preference
@@ -396,13 +765,19 @@ public sealed partial class BookingService(
     {
         var canonical = new StringBuilder()
             .AppendJoin('|', r.Train, r.Date?.ToString("O", System.Globalization.CultureInfo.InvariantCulture), r.From.ToUpperInvariant(),
-                r.To.ToUpperInvariant(), r.Class.ToUpperInvariant(), r.Quota);
+                r.To.ToUpperInvariant(), r.Class.ToUpperInvariant(), r.Quota, r.OnlyIfConfirmed ? "cnf-only" : "");
         foreach (var p in r.Passengers)
         {
             canonical.Append('|').AppendJoin(',', p.Name.Trim(), p.Age, p.Gender, p.BerthPreference);
         }
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical.ToString())));
     }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Promoted {Moves} waiting passenger(s) on journey {JourneyId} class {TravelClass}")]
+    private static partial void LogPromoted(ILogger logger, int moves, Guid journeyId, string travelClass);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Cancelled {Passengers} passenger(s) on PNR {Pnr}, refund {Refund}")]
+    private static partial void LogCancelled(ILogger logger, string pnr, int passengers, decimal refund);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Confirmed PNR {Pnr}")]
     private static partial void LogConfirmed(ILogger logger, string pnr);

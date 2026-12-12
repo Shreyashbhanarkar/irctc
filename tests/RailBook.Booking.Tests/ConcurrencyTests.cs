@@ -37,6 +37,7 @@ public sealed class ConcurrencyTests(GeneralOnlyBookingApiFactory factory) : ICl
                         to = leg.To,
                         @class = "SL",
                         quota = "GN",
+                        onlyIfConfirmed = true,
                         passengers = new[] { new { name = $"Passenger {Letters(i)}", age = 30, gender = "M" } },
                     }),
                 };

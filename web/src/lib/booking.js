@@ -49,14 +49,55 @@ export const GENDERS = [
 export const STATUS = {
   PENDING_PAYMENT: { label: 'Awaiting payment', tone: 'warning' },
   CONFIRMED: { label: 'Confirmed', tone: 'success' },
+  WAITING: { label: 'RAC / Waitlisted', tone: 'warning' },
+  CANCELLED: { label: 'Cancelled', tone: 'neutral' },
   EXPIRED: { label: 'Hold expired', tone: 'neutral' },
   RELEASED: { label: 'Cancelled before payment', tone: 'neutral' },
 }
 
-/** "S1 / 23 / Lower" for an allocated passenger. */
+const ACTIVE = ['CNF', 'HELD', 'RAC', 'WL']
+
+export function isActivePassenger(passenger) {
+  return ACTIVE.includes(passenger.status)
+}
+
+/** Badge key for a booking: a paid ticket with anyone still on RAC or the waiting list isn't "confirmed" yet. */
+export function ticketStatus(booking) {
+  if (booking.status === 'CONFIRMED' && booking.passengers.some((p) => p.status === 'RAC' || p.status === 'WL')) return 'WAITING'
+  return booking.status
+}
+
+/** "CNF", "RAC 3", "WL 12". */
+export function statusLabel(status, position) {
+  return position ? `${status} ${position}` : status
+}
+
+/** "S1 / 23 / Lower" for an allocated passenger (a RAC passenger's shared side lower included). */
 export function berthLabel(passenger) {
   if (!passenger.coach) return '—'
-  return [passenger.coach, passenger.seat, passenger.berthName].filter(Boolean).join(' / ')
+  const label = [passenger.coach, passenger.seat, passenger.berthName].filter(Boolean).join(' / ')
+  return label
+}
+
+/**
+ * What a quota offers right now: berths, RAC, the next waitlist number, or
+ * nothing ("Regret"). Tone drives the colour.
+ */
+export function quotaStatus(quota) {
+  switch (quota.status) {
+    case 'AVAILABLE':
+      return { text: `Available ${quota.available}`, short: `${quota.available} left`, tone: 'available' }
+    case 'RAC':
+      return { text: `RAC ${quota.rac}`, short: 'RAC', tone: 'waiting' }
+    case 'WL':
+      return { text: `WL ${quota.waitlist + 1}`, short: `WL ${quota.waitlist + 1}`, tone: 'waiting' }
+    default:
+      return { text: 'Regret', short: 'full', tone: 'full' }
+  }
+}
+
+export function isBookable(quota) {
+  return quota.open && quota.status !== 'REGRET'
 }
 
 /** Seconds left until an ISO instant, never negative. */

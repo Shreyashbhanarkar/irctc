@@ -133,6 +133,17 @@ services:
       identity: { condition: service_started }
       rabbitmq: { condition: service_healthy }
 
+  # Hold expiry, chart preparation and waiting-list promotion, on a timer.
+  booking-worker:
+    build: { context: ., dockerfile: src/Booking.Worker/Dockerfile }
+    image: railbook/booking-worker:local
+    environment:
+      <<: *dotnet-env
+      ConnectionStrings__Postgres: Host=postgres;Database=railbook;Username=booking_svc;Password=booking_local_pw;Maximum Pool Size=10
+    depends_on:
+      booking-migrate: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+
   # ---- payment (with the in-process mock provider) --------------------------
   payment-migrate:
     build: { context: ., dockerfile: src/Payment/Dockerfile }

@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError } from '../lib/api.js'
 import { formatFare } from '../lib/format.js'
 import { TRAVEL_CLASSES } from '../lib/classes.js'
-import { berthLabel, formatCountdown, formatIstInstant, QUOTAS, secondsUntil } from '../lib/booking.js'
+import { berthLabel, formatCountdown, formatIstInstant, isActivePassenger, QUOTAS, secondsUntil, statusLabel, ticketStatus } from '../lib/booking.js'
 import { Alert } from '../components/Alert.jsx'
 import { Button } from '../components/Button.jsx'
 import { Skeleton } from '../components/Skeleton.jsx'
@@ -13,6 +13,7 @@ import { JourneyHeader } from './BookPage.jsx'
 import styles from './Booking.module.css'
 
 const GENDER = { M: 'Male', F: 'Female', T: 'Transgender' }
+const STATUS_TONE = { CNF: styles.cnf, RAC: styles.waiting, WL: styles.waiting }
 const CLASS_NAMES = Object.fromEntries(TRAVEL_CLASSES)
 
 function useCountdown(instant) {
@@ -35,7 +36,8 @@ export function PassengerTable({ passengers, showPersonal = true }) {
             {showPersonal && <th scope="col">Name</th>}
             {showPersonal && <th scope="col">Age</th>}
             {showPersonal && <th scope="col">Gender</th>}
-            <th scope="col">Status</th>
+            <th scope="col">Booked as</th>
+            <th scope="col">Status now</th>
             <th scope="col">Coach / Berth</th>
           </tr>
         </thead>
@@ -46,7 +48,8 @@ export function PassengerTable({ passengers, showPersonal = true }) {
               {showPersonal && <td className={styles.strong}>{p.name}</td>}
               {showPersonal && <td className="num">{p.age}</td>}
               {showPersonal && <td>{GENDER[p.gender] ?? p.gender}</td>}
-              <td className={p.status === 'CNF' ? styles.cnf : styles.muted}>{p.status}</td>
+              <td className={`num ${styles.muted}`}>{statusLabel(p.bookedStatus, p.bookedPosition)}</td>
+              <td className={`num ${STATUS_TONE[p.status] ?? styles.muted}`}>{statusLabel(p.status, p.position)}</td>
               <td className="num">{berthLabel(p)}</td>
             </tr>
           ))}
@@ -86,7 +89,7 @@ function PaymentPanel({ booking, payment }) {
       </h2>
       {!confirming && (
         <div className={styles.hold} role="timer" aria-live="off">
-          <span>Seats held for</span>
+          <span>{booking.passengers.some((p) => p.status === 'HELD' || p.status === 'RAC') ? 'Seats held for' : 'Pay within'}</span>
           <span className={`${styles.countdown} num ${seconds !== null && seconds < 120 ? styles.countdownLow : ''}`}>{expired ? 'Expired' : formatCountdown(seconds ?? 0)}</span>
         </div>
       )}
@@ -115,7 +118,127 @@ function PaymentPanel({ booking, payment }) {
   )
 }
 
-function FareList({ fare, quota }) {
+function CancelPanel({ booking }) {
+  const queryClient = useQueryClient()
+  const active = booking.passengers.filter(isActivePassenger)
+  const [open, setOpen] = useState(false)
+  const [chosen, setChosen] = useState(() => active.map((p) => p.number))
+
+  const selection = [...chosen].sort((a, b) => a - b)
+  const quote = useQuery({
+    queryKey: ['cancellation', booking.pnr, selection],
+    queryFn: ({ signal }) =>
+      api(`/api/bookings/${booking.pnr}/cancellation?${selection.map((n) => `passengers=${n}`).join('&')}`, { auth: true, signal }),
+    enabled: open && selection.length > 0,
+    retry: false,
+  })
+  const cancel = useMutation({
+    mutationFn: () => api(`/api/bookings/${booking.pnr}/cancel`, { method: 'POST', auth: true, body: { passengers: selection } }),
+    onSuccess: (data) => {
+      queryClient.setQueryData(['booking', booking.pnr], data)
+      queryClient.invalidateQueries({ queryKey: ['bookings'] })
+      queryClient.invalidateQueries({ queryKey: ['availability'] })
+      setOpen(false)
+    },
+  })
+
+  if (active.length === 0) return null
+  if (!open) {
+    return (
+      <div className={`${styles.panelBody} ${styles.noPrint}`}>
+        <Button variant="ghost" block onClick={() => { setChosen(active.map((p) => p.number)); setOpen(true) }}>
+          Cancel ticket
+        </Button>
+      </div>
+    )
+  }
+
+  const toggle = (number) => setChosen((list) => (list.includes(number) ? list.filter((n) => n !== number) : [...list, number]))
+  return (
+    <div className={`${styles.panelBody} ${styles.noPrint}`}>
+      <fieldset className={styles.cancelChoice}>
+        <legend className={styles.label}>Passengers to cancel</legend>
+        {active.map((p) => (
+          <label key={p.number} className={styles.checkboxRow}>
+            <input type="checkbox" checked={chosen.includes(p.number)} onChange={() => toggle(p.number)} />
+            <span>
+              {p.number}. {p.name} <span className={styles.muted}>({statusLabel(p.status, p.position)})</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+
+      {selection.length > 0 && quote.isPending && <p className={styles.muted}>Working out the refund…</p>}
+      {quote.isError && <Alert tone="error" title="Can't cancel these passengers">{quote.error.message}</Alert>}
+      {quote.data && (
+        <dl className={styles.fareList}>
+          <div>
+            <dt>Fare paid</dt>
+            <dd className="num">{formatFare(quote.data.fare)}</dd>
+          </div>
+          <div>
+            <dt>Cancellation charges</dt>
+            <dd className="num">− {formatFare(quote.data.charge)}</dd>
+          </div>
+          <div className={styles.fareTotal}>
+            <dt>Refund</dt>
+            <dd className="num">{formatFare(quote.data.refund)}</dd>
+          </div>
+        </dl>
+      )}
+      {cancel.isError && <Alert tone="error" title="Cancellation failed">{cancel.error.message}</Alert>}
+      <Button
+        variant="danger"
+        block
+        loading={cancel.isPending}
+        disabled={selection.length === 0 || !quote.data}
+        onClick={() => cancel.mutate()}
+      >
+        {selection.length === active.length ? 'Cancel whole ticket' : `Cancel ${selection.length} passenger${selection.length === 1 ? '' : 's'}`}
+      </Button>
+      <Button variant="ghost" block disabled={cancel.isPending} onClick={() => setOpen(false)}>
+        Keep ticket
+      </Button>
+    </div>
+  )
+}
+
+function Cancellations({ cancellations }) {
+  if (!cancellations?.length) return null
+  return (
+    <section className={styles.panel} aria-labelledby="cancellations-heading">
+      <h2 id="cancellations-heading" className={styles.panelTitle}>
+        Cancellations
+      </h2>
+      <div className={styles.tableWrap}>
+        <table className={styles.table}>
+          <thead>
+            <tr>
+              <th scope="col">When</th>
+              <th scope="col">Passengers</th>
+              <th scope="col">Reason</th>
+              <th scope="col" className={styles.right}>Charges</th>
+              <th scope="col" className={styles.right}>Refund</th>
+            </tr>
+          </thead>
+          <tbody>
+            {cancellations.map((c) => (
+              <tr key={c.id}>
+                <td className="num">{formatIstInstant(c.cancelledAt)}</td>
+                <td className="num">{c.passengers.join(', ')}</td>
+                <td>{c.reason}</td>
+                <td className={`num ${styles.right}`}>{formatFare(c.charge)}</td>
+                <td className={`num ${styles.right}`}>{formatFare(c.refund)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )
+}
+
+function FareList({ fare, quota, refunded = 0 }) {
   return (
     <dl className={styles.fareList}>
       <div>
@@ -132,6 +255,12 @@ function FareList({ fare, quota }) {
         <dt>Total</dt>
         <dd className="num">{formatFare(fare.total)}</dd>
       </div>
+      {refunded > 0 && (
+        <div>
+          <dt>Refunded</dt>
+          <dd className="num">− {formatFare(refunded)}</dd>
+        </div>
+      )}
     </dl>
   )
 }
@@ -164,11 +293,28 @@ function PaymentBanner({ booking, payment }) {
 }
 
 function StatusBanner({ booking }) {
+  const waiting = booking.passengers.filter((p) => p.status === 'RAC' || p.status === 'WL')
   switch (booking.status) {
     case 'CONFIRMED':
+      if (waiting.length > 0) {
+        return (
+          <Alert tone="warning" title="Ticket booked, not every passenger has a berth yet">
+            RAC passengers travel sharing a side-lower berth. Waitlisted passengers move up as others cancel, and we email you when they
+            do. Anyone still waitlisted when the chart is prepared, 4 hours before departure, is cancelled and refunded in full.
+          </Alert>
+        )
+      }
       return (
         <Alert tone="success" title="Booking confirmed">
           Your e-ticket is below. Carry a photo ID for every passenger.
+        </Alert>
+      )
+    case 'CANCELLED':
+      return (
+        <Alert tone="info" title="This ticket has been cancelled">
+          {booking.refundedAmount > 0
+            ? `${formatFare(booking.refundedAmount)} is being refunded to your original payment method.`
+            : 'No refund was due under the cancellation rules.'}
         </Alert>
       )
     case 'EXPIRED':
@@ -246,7 +392,7 @@ export function BookingPage() {
       </nav>
       <div className={styles.titleRow}>
         <h1 className={styles.title}>{pending ? 'Review and pay' : 'E-ticket'}</h1>
-        <StatusBadge status={booking.status} />
+        <StatusBadge status={ticketStatus(booking)} />
       </div>
 
       <div className={styles.layout}>
@@ -287,6 +433,8 @@ export function BookingPage() {
             </h2>
             <PassengerTable passengers={booking.passengers} />
           </section>
+
+          <Cancellations cancellations={booking.cancellations} />
         </div>
 
         <aside className={styles.sideColumn}>
@@ -295,15 +443,18 @@ export function BookingPage() {
           ) : (
             <section className={`${styles.panel} ${styles.sticky}`} aria-labelledby="fare-heading">
               <h2 id="fare-heading" className={styles.panelTitle}>
-                {booking.status === 'CONFIRMED' ? 'Fare paid' : 'Fare'}
+                {booking.status === 'CONFIRMED' || booking.status === 'CANCELLED' ? 'Fare paid' : 'Fare'}
               </h2>
-              <FareList fare={booking.fare} quota={booking.quota} />
+              <FareList fare={booking.fare} quota={booking.quota} refunded={booking.refundedAmount} />
               {booking.status === 'CONFIRMED' && (
-                <div className={`${styles.panelBody} ${styles.noPrint}`}>
-                  <Button variant="secondary" block onClick={() => window.print()}>
-                    Print ticket
-                  </Button>
-                </div>
+                <>
+                  <div className={`${styles.panelBody} ${styles.noPrint}`}>
+                    <Button variant="secondary" block onClick={() => window.print()}>
+                      Print ticket
+                    </Button>
+                  </div>
+                  <CancelPanel key={booking.passengers.map((p) => p.status).join()} booking={booking} />
+                </>
               )}
             </section>
           )}
