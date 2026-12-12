@@ -10,6 +10,8 @@ builder.AddMessaging("notification", bus =>
 {
     bus.AddConsumer<BookingConfirmedConsumer>();
     bus.AddConsumer<PaymentRefundedConsumer>();
+    bus.AddConsumer<BookingCancelledConsumer>();
+    bus.AddConsumer<BookingStatusChangedConsumer>();
 });
 
 builder.Services.Configure<EmailOptions>(builder.Configuration.GetSection(EmailOptions.Section));

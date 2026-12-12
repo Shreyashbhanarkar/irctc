@@ -46,6 +46,11 @@
   font-weight: 600;
 }
 
+.waiting {
+  color: var(--amber-700);
+  font-weight: 600;
+}
+
 .full {
   color: var(--red-700);
   font-weight: 600;

@@ -29,6 +29,10 @@ public sealed class Seat
     public required string Class { get; init; }
     public required string Quota { get; init; }
     public required string Berth { get; init; }
+
+    /// <summary>0 for a whole berth; 1 or 2 for the two halves of a RAC berth (quota <see cref="Inventory.Quotas.Rac"/>).</summary>
+    public short Share { get; init; }
+
     public long BookedMask { get; set; }
 }
 
@@ -76,7 +80,11 @@ public sealed class Reservation
     public Guid? PaymentId { get; set; }
     public DateTimeOffset? ClosedAt { get; set; }
 
+    /// <summary>Total refunded so far through cancellations.</summary>
+    public decimal RefundedAmount { get; set; }
+
     public List<Passenger> Passengers { get; init; } = [];
+    public List<Cancellation> Cancellations { get; init; } = [];
 }
 
 public sealed class Passenger
@@ -90,7 +98,35 @@ public sealed class Passenger
     public string? Coach { get; set; }
     public short? SeatNo { get; set; }
     public string? Berth { get; set; }
+
+    /// <summary>RAC half (1 or 2) when the passenger holds a shared berth; 0 for a whole berth.</summary>
+    public short Share { get; set; }
+
+    /// <summary>Current status: CNF, RAC, WL, or CAN / REL once off the train.</summary>
     public required string Status { get; set; }
+
+    /// <summary>Current RAC or WL number (RAC 3, WL 12); null when confirmed.</summary>
+    public int? Position { get; set; }
+
+    /// <summary>Status at booking time, printed on the ticket ("booking status").</summary>
+    public required string BookedStatus { get; init; }
+
+    public int? BookedPosition { get; init; }
+
+    /// <summary>Place in the journey's queue: earlier numbers are promoted first.</summary>
+    public long? QueueNo { get; set; }
+}
+
+/// <summary>One cancellation request: which passengers, what was charged and refunded.</summary>
+public sealed class Cancellation
+{
+    public Guid Id { get; init; } = Guid.CreateVersion7();
+    public Guid BookingId { get; init; }
+    public required int[] Passengers { get; init; }
+    public decimal Charge { get; init; }
+    public decimal Refund { get; init; }
+    public required string Reason { get; init; }
+    public DateTimeOffset CreatedAt { get; init; }
 }
 
 public static class BookingStatus
@@ -99,12 +135,21 @@ public static class BookingStatus
     public const string Confirmed = "CONFIRMED";
     public const string Expired = "EXPIRED";
     public const string Released = "RELEASED";
+
+    /// <summary>Every passenger cancelled after payment.</summary>
+    public const string Cancelled = "CANCELLED";
 }
 
 public static class PassengerStatus
 {
     public const string Confirmed = "CNF";
+    public const string Rac = "RAC";
+    public const string Waitlisted = "WL";
+    public const string Cancelled = "CAN";
     public const string Released = "REL";
+
+    /// <summary>Still travelling or waiting to (not cancelled or released).</summary>
+    public static readonly string[] Active = [Confirmed, Rac, Waitlisted];
 
     /// <summary>Shown (never stored) while the booking awaits payment: the berth is allocated but not yet sold.</summary>
     public const string Held = "HELD";
@@ -117,6 +162,7 @@ public sealed class BookingDb(DbContextOptions<BookingDb> options) : DbContext(o
     public DbSet<Journey> Journeys => Set<Journey>();
     public DbSet<Seat> Seats => Set<Seat>();
     public DbSet<Reservation> Bookings => Set<Reservation>();
+    public DbSet<Cancellation> Cancellations => Set<Cancellation>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -133,7 +179,7 @@ public sealed class BookingDb(DbContextOptions<BookingDb> options) : DbContext(o
         modelBuilder.Entity<Seat>(e =>
         {
             e.ToTable("seat_inventory");
-            e.HasKey(x => new { x.JourneyId, x.Coach, x.SeatNo });
+            e.HasKey(x => new { x.JourneyId, x.Coach, x.SeatNo, x.Share });
             e.Property(x => x.Coach).HasMaxLength(4);
             e.Property(x => x.Class).HasMaxLength(2);
             e.Property(x => x.Quota).HasMaxLength(2);
@@ -170,8 +216,19 @@ public sealed class BookingDb(DbContextOptions<BookingDb> options) : DbContext(o
             e.Property(x => x.BaseFare).HasPrecision(10, 2);
             e.Property(x => x.TatkalCharge).HasPrecision(10, 2);
             e.Property(x => x.TotalFare).HasPrecision(10, 2);
+            e.Property(x => x.RefundedAmount).HasPrecision(10, 2);
+            e.HasIndex(x => new { x.JourneyId, x.TravelClass });
             e.HasOne<Journey>().WithMany().HasForeignKey(x => x.JourneyId).OnDelete(DeleteBehavior.Restrict);
             e.HasMany(x => x.Passengers).WithOne().HasForeignKey(x => x.BookingId).OnDelete(DeleteBehavior.Cascade);
+            e.HasMany(x => x.Cancellations).WithOne().HasForeignKey(x => x.BookingId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<Cancellation>(e =>
+        {
+            e.ToTable("cancellations");
+            e.Property(x => x.Charge).HasPrecision(10, 2);
+            e.Property(x => x.Refund).HasPrecision(10, 2);
+            e.Property(x => x.Reason).HasMaxLength(200);
         });
 
         modelBuilder.Entity<Passenger>(e =>
@@ -184,7 +241,12 @@ public sealed class BookingDb(DbContextOptions<BookingDb> options) : DbContext(o
             e.Property(x => x.Coach).HasMaxLength(4);
             e.Property(x => x.Berth).HasMaxLength(2);
             e.Property(x => x.Status).HasMaxLength(4);
+            e.Property(x => x.BookedStatus).HasMaxLength(4);
+            // The waiting queue of a journey is read in this order on every promotion.
+            e.HasIndex(x => x.QueueNo).HasFilter("status IN ('RAC', 'WL')");
         });
+
+        modelBuilder.HasSequence<long>("waitlist_queue");
     }
 }
 

@@ -299,6 +299,15 @@
   color: var(--color-text-muted);
 }
 
+.fareList:last-child {
+  padding-bottom: var(--space-4);
+}
+
+/* A fare list inside a padded panel body (the cancellation quote) */
+.panelBody .fareList {
+  padding: 0;
+}
+
 .fareList dd {
   margin: 0;
 }
@@ -544,4 +553,30 @@
   .spinner {
     animation-duration: 2.4s;
   }
+}
+
+.waiting {
+  color: var(--amber-700);
+  font-weight: 600;
+}
+
+.checkboxRow {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.checkboxRow input {
+  margin: 2px 0 0;
+  accent-color: var(--color-primary);
+}
+
+.cancelChoice {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
 }

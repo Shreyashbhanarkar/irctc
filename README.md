@@ -54,9 +54,10 @@ src/BuildingBlocks   shared: telemetry, health, errors, EF Core setup, JWT auth,
 src/Gateway          YARP gateway: routing, token validation, per-user/IP rate limiting
 src/Identity         register, login, rotating refresh tokens, JWKS
 src/Catalog          stations, trains, timetable search, fares
-src/Booking          seat inventory (segment-aware), holds, PNR, availability, payment confirmation
+src/Booking          seat inventory (segment-aware), holds, PNR, availability, RAC/waitlist, cancellation
+src/Booking.Worker   hold expiry, waitlist promotion, chart preparation
 src/Payment          payments, mock provider + hosted checkout, signed webhooks, refunds
-src/Notification     ticket and refund emails (RabbitMQ consumer, SMTP)
+src/Notification     ticket, status-change, cancellation and refund emails (RabbitMQ consumer, SMTP)
 src/Messaging        event contracts + MassTransit/RabbitMQ setup with the EF Core outbox/inbox
 web/                 React (JavaScript) + Vite frontend, served by nginx
 tests/               xUnit v3 tests; integration tests use Testcontainers Postgres

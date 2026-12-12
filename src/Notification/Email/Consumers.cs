@@ -55,8 +55,23 @@ public sealed class BookingConfirmedConsumer(Mailer mailer) : IConsumer<BookingC
         mailer.SendOnceAsync($"ticket:{context.Message.BookingId}", Templates.Ticket(context.Message), context.CancellationToken);
 }
 
+/// <summary>Refunds for payments that never became a ticket. Cancellation refunds are covered by the cancellation email.</summary>
 public sealed class PaymentRefundedConsumer(Mailer mailer) : IConsumer<PaymentRefunded>
 {
     public Task Consume(ConsumeContext<PaymentRefunded> context) =>
-        mailer.SendOnceAsync($"refund:{context.Message.PaymentId}", Templates.Refund(context.Message), context.CancellationToken);
+        context.Message.CancellationId is null
+            ? mailer.SendOnceAsync($"refund:{context.Message.PaymentId}:{context.Message.RefundId}", Templates.Refund(context.Message), context.CancellationToken)
+            : Task.CompletedTask;
+}
+
+public sealed class BookingCancelledConsumer(Mailer mailer) : IConsumer<BookingCancelled>
+{
+    public Task Consume(ConsumeContext<BookingCancelled> context) =>
+        mailer.SendOnceAsync($"cancel:{context.Message.CancellationId}", Templates.Cancellation(context.Message), context.CancellationToken);
+}
+
+public sealed class BookingStatusChangedConsumer(Mailer mailer) : IConsumer<BookingStatusChanged>
+{
+    public Task Consume(ConsumeContext<BookingStatusChanged> context) =>
+        mailer.SendOnceAsync($"status:{context.Message.ChangeId}", Templates.StatusUpdate(context.Message), context.CancellationToken);
 }

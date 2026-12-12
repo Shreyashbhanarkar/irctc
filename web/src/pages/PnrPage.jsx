@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../lib/api.js'
 import { formatShortDate, formatTime } from '../lib/format.js'
-import { QUOTAS } from '../lib/booking.js'
+import { QUOTAS, ticketStatus } from '../lib/booking.js'
 import { Alert } from '../components/Alert.jsx'
 import { Button } from '../components/Button.jsx'
 import { Field, TextInput } from '../components/Field.jsx'
@@ -60,7 +60,7 @@ export function PnrPage() {
             <h2 id="pnr-result" className={styles.panelTitle}>
               <span className="num">{data.trainNumber}</span> {data.trainName}
             </h2>
-            <StatusBadge status={data.status} />
+            <StatusBadge status={ticketStatus(data)} />
           </div>
           <dl className={styles.summaryGrid}>
             <div>

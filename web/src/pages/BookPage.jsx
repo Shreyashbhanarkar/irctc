@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError, query } from '../lib/api.js'
 import { useAuth } from '../lib/auth.jsx'
 import { formatDuration, formatFare, formatShortDate, formatTime } from '../lib/format.js'
-import { berthOptions, GENDERS, isSeatClass, MAX_PASSENGERS, newIdempotencyKey, splitFieldErrors } from '../lib/booking.js'
+import { berthOptions, GENDERS, isBookable, isSeatClass, MAX_PASSENGERS, newIdempotencyKey, quotaStatus, splitFieldErrors } from '../lib/booking.js'
 import { Alert } from '../components/Alert.jsx'
 import { Button } from '../components/Button.jsx'
 import { Field, SelectInput, TextInput } from '../components/Field.jsx'
@@ -115,9 +115,12 @@ function BookingForm({ params, availability }) {
   const [quotaCode, setQuotaCode] = useState(openQuotas.some((q) => q.code === params.quota) ? params.quota : (openQuotas[0]?.code ?? 'GN'))
   const [passengers, setPassengers] = useState(() => [{ ...emptyPassenger(), name: user?.fullName ?? '' }])
   const [idempotencyKey, setIdempotencyKey] = useState(newIdempotencyKey)
+  const [onlyIfConfirmed, setOnlyIfConfirmed] = useState(false)
 
   const quota = availability.quotas.find((q) => q.code === quotaCode)
-  const max = Math.min(MAX_PASSENGERS[quotaCode] ?? 6, Math.max(quota?.available ?? 0, 1))
+  const limit = MAX_PASSENGERS[quotaCode] ?? 6
+  const max = onlyIfConfirmed ? Math.min(limit, Math.max(quota?.available ?? 0, 1)) : limit
+  const short = quota ? passengers.length - quota.available : 0
 
   const booking = useMutation({
     mutationFn: (body) => api('/api/bookings', { method: 'POST', body, auth: true, headers: { 'Idempotency-Key': idempotencyKey } }),
@@ -128,7 +131,7 @@ function BookingForm({ params, availability }) {
     },
     onError: (error) => {
       if (error instanceof ApiError && error.code === 'idempotency_key_reused') setIdempotencyKey(newIdempotencyKey())
-      if (error instanceof ApiError && error.code === 'not_available') queryClient.invalidateQueries({ queryKey: ['availability'] })
+      if (error instanceof ApiError && ['not_available', 'waitlist_full'].includes(error.code)) queryClient.invalidateQueries({ queryKey: ['availability'] })
     },
   })
 
@@ -145,6 +148,7 @@ function BookingForm({ params, availability }) {
       to: params.to,
       class: params.class,
       quota: quotaCode,
+      onlyIfConfirmed,
       passengers: passengers.map((p) => ({
         name: p.name.trim(),
         age: p.age === '' ? 0 : Number(p.age),
@@ -177,8 +181,8 @@ function BookingForm({ params, availability }) {
               {(props) => (
                 <SelectInput {...props} value={quotaCode} onChange={(e) => setQuotaCode(e.target.value)}>
                   {openQuotas.map((q) => (
-                    <option key={q.code} value={q.code} disabled={q.available === 0}>
-                      {q.name} {q.available === 0 ? '(full)' : `(${q.available} left)`}
+                    <option key={q.code} value={q.code} disabled={!isBookable(q)}>
+                      {q.name} ({quotaStatus(q).short})
                     </option>
                   ))}
                 </SelectInput>
@@ -229,6 +233,15 @@ function BookingForm({ params, availability }) {
             </div>
           </dl>
           <div className={styles.panelBody}>
+            {short > 0 && !onlyIfConfirmed && (
+              <Alert tone="warning" title={quota.available === 0 ? 'No confirmed berths left' : `Only ${quota.available} confirmed berth${quota.available === 1 ? '' : 's'} left`}>
+                {quotaCode === 'GN' ? 'The rest get RAC (a shared side berth) or a waitlist number.' : 'The rest join the waiting list.'} Anyone still waitlisted when the chart is prepared is refunded in full.
+              </Alert>
+            )}
+            <label className={styles.checkboxRow}>
+              <input type="checkbox" checked={onlyIfConfirmed} onChange={(e) => setOnlyIfConfirmed(e.target.checked)} />
+              <span>Book only if every passenger gets a confirmed berth</span>
+            </label>
             {booking.isError && !hasFieldErrors && <Alert tone="error" title="Couldn't hold your seats">{booking.error.message}</Alert>}
             {booking.isError && hasFieldErrors && <Alert tone="error" title="Check the passenger details." />}
             <Button type="submit" block loading={booking.isPending}>

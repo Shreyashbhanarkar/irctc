@@ -52,6 +52,56 @@ public sealed class NotificationTests
     }
 
     [Fact]
+    public void A_ticket_with_waiting_passengers_says_so_and_shows_their_numbers()
+    {
+        var b = Confirmed() with
+        {
+            Passengers =
+            [
+                new TicketPassenger(1, "Asha Verma", 30, "F", "RAC", "S2", 7, "SL", 3),
+                new TicketPassenger(2, "Ravi Verma", 36, "M", "WL", null, null, null, 12),
+            ],
+        };
+
+        var mail = Templates.Ticket(b);
+
+        Assert.StartsWith("Ticket booked", mail.Subject, StringComparison.Ordinal);
+        Assert.Contains("RAC 3", mail.Html, StringComparison.Ordinal);
+        Assert.Contains("WL 12", mail.Text, StringComparison.Ordinal);
+        Assert.Contains("chart is prepared", mail.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Cancellation_emails_state_who_was_cancelled_and_the_refund()
+    {
+        var partial = Templates.Cancellation(new BookingCancelled(
+            Guid.CreateVersion7(), Guid.CreateVersion7(), "8243782585", Guid.CreateVersion7(), 380m, 120m, "Cancelled by the customer.", false, [2],
+            "Asha Verma", "asha@example.com", "12951", "Mumbai Rajdhani", new DateTime(2027, 1, 15, 17, 0, 0)));
+        Assert.Contains("\u20b9380 refund", partial.Subject, StringComparison.Ordinal);
+        Assert.Contains("Passenger 2 on your ticket has been cancelled", partial.Text, StringComparison.Ordinal);
+        Assert.Contains("charges \u20b9120", partial.Text, StringComparison.Ordinal);
+
+        var noRefund = Templates.Cancellation(new BookingCancelled(
+            Guid.CreateVersion7(), Guid.CreateVersion7(), "8243782585", Guid.CreateVersion7(), 0m, 650m, "Cancelled by the customer.", true, [1],
+            "Asha Verma", "asha@example.com", "12951", "Mumbai Rajdhani", new DateTime(2027, 1, 15, 17, 0, 0)));
+        Assert.Equal("Cancellation of PNR 8243782585", noRefund.Subject);
+        Assert.Contains("Your ticket has been cancelled", noRefund.Text, StringComparison.Ordinal);
+        Assert.Contains("No refund is due", noRefund.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Status_updates_list_every_passenger_as_they_stand_now()
+    {
+        var mail = Templates.StatusUpdate(new BookingStatusChanged(
+            Guid.CreateVersion7(), Guid.CreateVersion7(), "8243782585", "Asha Verma", "asha@example.com", "12951", "Mumbai Rajdhani",
+            "MMCT", "NDLS", new DateTime(2027, 1, 15, 17, 0, 0), "3A",
+            [new TicketPassenger(1, "Asha Verma", 30, "F", "CNF", "B2", 33, "LB"), new TicketPassenger(2, "Ravi Verma", 36, "M", "CNF", "B2", 36, "UB")]));
+
+        Assert.Equal("PNR 8243782585: all passengers now confirmed", mail.Subject);
+        Assert.Contains("B2 / 33 / Lower", mail.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Fares_use_indian_digit_grouping() =>
         Assert.Contains("\u20b912,34,567", Templates.Refund(new PaymentRefunded(Guid.CreateVersion7(), "8243782585", 1234567m, "rfnd_1", "x", "A", "a@example.com")).Subject, StringComparison.Ordinal);
 

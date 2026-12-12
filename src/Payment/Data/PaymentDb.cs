@@ -17,7 +17,10 @@ public sealed class Payment
     public required string Status { get; set; }
     public required string GatewayOrderId { get; init; }
     public string? TransactionId { get; set; }
-    public string? RefundId { get; set; }
+
+    /// <summary>Total given back so far (cancellations can refund part of a payment).</summary>
+    public decimal RefundedAmount { get; set; }
+
     public string? FailureReason { get; set; }
     public required string ContactName { get; init; }
     public required string ContactEmail { get; init; }
@@ -27,11 +30,24 @@ public sealed class Payment
     public DateTimeOffset? RefundedAt { get; set; }
 }
 
+/// <summary>Money given back for one reason. <see cref="Key"/> makes each refund happen once.</summary>
+public sealed class Refund
+{
+    public Guid Id { get; init; } = Guid.CreateVersion7();
+    public Guid PaymentId { get; init; }
+    public required string Key { get; init; }
+    public decimal Amount { get; init; }
+    public required string GatewayRefundId { get; init; }
+    public required string Reason { get; init; }
+    public DateTimeOffset CreatedAt { get; init; }
+}
+
 public static class PaymentStatus
 {
     public const string Created = "CREATED";
     public const string Succeeded = "SUCCEEDED";
     public const string Failed = "FAILED";
+    public const string PartiallyRefunded = "PARTIALLY_REFUNDED";
     public const string Refunded = "REFUNDED";
 }
 
@@ -48,7 +64,7 @@ public sealed class MockGatewayOrder
     public required string Status { get; set; }
     public string? TransactionId { get; set; }
     public string? Method { get; set; }
-    public string? RefundId { get; set; }
+    public decimal RefundedAmount { get; set; }
     public DateTimeOffset CreatedAt { get; init; }
     public DateTimeOffset? CompletedAt { get; set; }
 }
@@ -58,6 +74,7 @@ public sealed class PaymentDb(DbContextOptions<PaymentDb> options) : DbContext(o
     public const string Schema = "payment";
 
     public DbSet<Payment> Payments => Set<Payment>();
+    public DbSet<Refund> Refunds => Set<Refund>();
     public DbSet<MockGatewayOrder> MockGatewayOrders => Set<MockGatewayOrder>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -71,10 +88,10 @@ public sealed class PaymentDb(DbContextOptions<PaymentDb> options) : DbContext(o
             e.Property(x => x.Pnr).HasMaxLength(10).IsFixedLength();
             e.Property(x => x.Amount).HasPrecision(10, 2);
             e.Property(x => x.Currency).HasMaxLength(3);
-            e.Property(x => x.Status).HasMaxLength(12);
+            e.Property(x => x.Status).HasMaxLength(20);
             e.Property(x => x.GatewayOrderId).HasMaxLength(40);
             e.Property(x => x.TransactionId).HasMaxLength(40);
-            e.Property(x => x.RefundId).HasMaxLength(40);
+            e.Property(x => x.RefundedAmount).HasPrecision(10, 2);
             e.Property(x => x.FailureReason).HasMaxLength(200);
             e.Property(x => x.ContactName).HasMaxLength(100);
             e.Property(x => x.ContactEmail).HasMaxLength(254);
@@ -84,6 +101,17 @@ public sealed class PaymentDb(DbContextOptions<PaymentDb> options) : DbContext(o
             e.HasIndex(x => x.BookingId);
         });
 
+        modelBuilder.Entity<Refund>(e =>
+        {
+            e.ToTable("refunds");
+            e.Property(x => x.Key).HasMaxLength(60);
+            e.HasIndex(x => x.Key).IsUnique();
+            e.Property(x => x.Amount).HasPrecision(10, 2);
+            e.Property(x => x.GatewayRefundId).HasMaxLength(40);
+            e.Property(x => x.Reason).HasMaxLength(200);
+            e.HasOne<Payment>().WithMany().HasForeignKey(x => x.PaymentId).OnDelete(DeleteBehavior.Restrict);
+        });
+
         modelBuilder.Entity<MockGatewayOrder>(e =>
         {
             e.ToTable("mock_gateway_orders");
@@ -91,10 +119,10 @@ public sealed class PaymentDb(DbContextOptions<PaymentDb> options) : DbContext(o
             e.Property(x => x.Amount).HasPrecision(10, 2);
             e.Property(x => x.Reference).HasMaxLength(40);
             e.Property(x => x.ReturnUrl).HasMaxLength(200);
-            e.Property(x => x.Status).HasMaxLength(12);
+            e.Property(x => x.Status).HasMaxLength(20);
             e.Property(x => x.TransactionId).HasMaxLength(40);
             e.Property(x => x.Method).HasMaxLength(12);
-            e.Property(x => x.RefundId).HasMaxLength(40);
+            e.Property(x => x.RefundedAmount).HasPrecision(10, 2);
         });
     }
 }

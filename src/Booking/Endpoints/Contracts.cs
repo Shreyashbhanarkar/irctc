@@ -28,6 +28,15 @@ public sealed class CreateBookingRequest
     [MinLength(1, ErrorMessage = "Add at least one passenger.")]
     [MaxLength(Bookings.BookingRules.MaxPassengers, ErrorMessage = "A booking can have at most 6 passengers.")]
     public List<PassengerRequest> Passengers { get; init; } = [];
+
+    /// <summary>Book only if every passenger gets a confirmed berth (no RAC or waitlist).</summary>
+    public bool OnlyIfConfirmed { get; init; }
+}
+
+public sealed class CancelRequest
+{
+    /// <summary>Passenger numbers to cancel; empty cancels everyone still travelling.</summary>
+    public List<int>? Passengers { get; init; }
 }
 
 public sealed class PassengerRequest
@@ -49,7 +58,19 @@ public sealed class PassengerRequest
 
 public sealed record StationResponse(string Code, string Name);
 
-public sealed record PassengerResponse(int Number, string? Name, int? Age, string? Gender, string Status, string? Coach, int? Seat, string? Berth, string? BerthName);
+/// <param name="Status">CNF, RAC, WL, CAN or REL now (HELD for an unpaid berth).</param>
+/// <param name="Position">RAC or WL number now.</param>
+/// <param name="BookedStatus">Status when booked, as printed on the ticket.</param>
+public sealed record PassengerResponse(
+    int Number, string? Name, int? Age, string? Gender,
+    string Status, int? Position, string BookedStatus, int? BookedPosition,
+    string? Coach, int? Seat, string? Berth, string? BerthName);
+
+public sealed record CancellationResponse(Guid Id, IReadOnlyList<int> Passengers, decimal Charge, decimal Refund, string Reason, DateTimeOffset CancelledAt);
+
+public sealed record CancellationQuoteResponse(string Pnr, IReadOnlyList<PassengerRefundResponse> Passengers, decimal Fare, decimal Charge, decimal Refund);
+
+public sealed record PassengerRefundResponse(int Number, string Status, decimal Fare, decimal Charge, decimal Refund);
 
 public sealed record FareResponse(decimal BaseFare, decimal TatkalCharge, int Passengers, decimal Total);
 
@@ -69,7 +90,9 @@ public sealed record BookingResponse(
     IReadOnlyList<PassengerResponse> Passengers,
     FareResponse? Fare,
     DateTimeOffset? HoldExpiresAt,
-    DateTimeOffset BookedAt)
+    DateTimeOffset BookedAt,
+    decimal? RefundedAmount,
+    IReadOnlyList<CancellationResponse>? Cancellations)
 {
     public static BookingResponse Of(Reservation b, bool includePersonal = true) => new(
         b.Pnr,
@@ -84,22 +107,36 @@ public sealed record BookingResponse(
         b.DistanceKm,
         b.TravelClass,
         b.Quota,
-        b.Passengers.OrderBy(p => p.Index).Select(p => new PassengerResponse(
-            p.Index,
-            includePersonal ? p.Name : null,
-            includePersonal ? p.Age : null,
-            includePersonal ? p.Gender : null,
-            b.Status == BookingStatus.PendingPayment ? PassengerStatus.Held : p.Status,
-            p.Coach,
-            p.SeatNo,
-            p.Berth,
-            p.Berth is null ? null : Berths.Names.GetValueOrDefault(p.Berth))).ToList(),
+        b.Passengers.OrderBy(p => p.Index).Select(p =>
+        {
+            var seated = p.Status is PassengerStatus.Confirmed or PassengerStatus.Rac;
+            return new PassengerResponse(
+                p.Index,
+                includePersonal ? p.Name : null,
+                includePersonal ? p.Age : null,
+                includePersonal ? p.Gender : null,
+                b.Status == BookingStatus.PendingPayment && p.Status == PassengerStatus.Confirmed ? PassengerStatus.Held : p.Status,
+                p.Position,
+                p.BookedStatus,
+                p.BookedPosition,
+                seated ? p.Coach : null,
+                seated ? p.SeatNo : null,
+                seated ? p.Berth : null,
+                seated && p.Berth is not null ? Berths.Names.GetValueOrDefault(p.Berth) : null);
+        }).ToList(),
         includePersonal ? new FareResponse(b.BaseFare, b.TatkalCharge, b.Passengers.Count, b.TotalFare) : null,
         b.Status == BookingStatus.PendingPayment ? b.HoldExpiresAt : null,
-        b.CreatedAt);
+        b.CreatedAt,
+        includePersonal ? b.RefundedAmount : null,
+        includePersonal
+            ? b.Cancellations.OrderBy(c => c.CreatedAt).Select(c => new CancellationResponse(c.Id, c.Passengers, c.Charge, c.Refund, c.Reason, c.CreatedAt)).ToList()
+            : null);
 }
 
-public sealed record QuotaAvailability(string Code, string Name, int Available, decimal Fare, bool Open, DateTimeOffset? OpensAt);
+/// <param name="Status">AVAILABLE, RAC, WL (a booking now would be waitlisted) or REGRET (waiting list full).</param>
+/// <param name="Rac">Free RAC half-berths (General quota only).</param>
+/// <param name="Waitlist">Passengers on the waiting list now.</param>
+public sealed record QuotaAvailability(string Code, string Name, int Available, decimal Fare, bool Open, DateTimeOffset? OpensAt, string Status, int Rac, int Waitlist);
 
 public sealed record AvailabilityResponse(
     string TrainNumber,

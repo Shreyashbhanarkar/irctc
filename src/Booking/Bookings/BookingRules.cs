@@ -11,6 +11,12 @@ public sealed class BookingOptions
     public const string Section = "Booking";
     public int HoldMinutes { get; set; } = 10;
     public int SweepSeconds { get; set; } = 15;
+
+    /// <summary>Longest waiting list per journey, class and quota; beyond it the answer is "regret".</summary>
+    public int WaitlistLimit { get; set; } = 200;
+
+    /// <summary>The reservation chart is prepared this long before the train leaves the boarding station.</summary>
+    public int ChartHours { get; set; } = 4;
 }
 
 public static class BookingRules

@@ -71,7 +71,7 @@ I deliberately **merged** some boxes from the handbook. "Seat Inventory" and "Bo
 | `payment` | Payment intents, gateway adapter, webhooks, refunds | CPU |
 | `waitingroom` | Issue queue tokens, report position, admit K users/sec | CPU |
 | `notification` (worker) | Consume events → email/SMS | Queue depth (KEDA) |
-| `hold-expiry` (worker) | Release expired holds, trigger waitlist promotion | Fixed 2 replicas |
+| `booking-worker` | Release expired holds, promote RAC/WL, prepare charts | Fixed 2 replicas |
 
 ### Shared building blocks (`src/BuildingBlocks`)
 - Transactional **outbox** (EF Core) → RabbitMQ, so "booking confirmed" is never lost or sent twice
@@ -113,9 +113,15 @@ Proven by `ConcurrencyTests`: 500 parallel requests for 72 berths sell exactly 7
 - Bots: per-account + per-IP rate limits at gateway, one active queue token per account, token bound to session.
 
 ### 3.3 Hold expiry & waitlist
-- Hold is `hold_expires_at` on the booking row (10 min). A sweeper on every booking replica locks `status='PENDING_PAYMENT' AND hold_expires_at <= now` rows with `FOR UPDATE SKIP LOCKED` and frees their bits (phase 2). It moves to the `booking-worker` in phase 4.
+- Hold is `hold_expires_at` on the booking row (10 min). The `booking-worker` locks `status='PENDING_PAYMENT' AND hold_expires_at <= now` rows with `FOR UPDATE SKIP LOCKED`, frees their bits and promotes the queue in the same transaction. The API process runs no background jobs.
 - Confirm and expiry are conditional updates on the same row (`WHERE status='PENDING_PAYMENT' AND hold_expires_at > now`), so a late payment can never resurrect an expired hold.
-- On cancellation/expiry → event `SeatReleased` → booking service promotes the first WL booking for that journey/class/quota in the same transaction.
+
+How waitlist, RAC and cancellation are built (phase 4):
+- **RAC berths.** The first N side-lower berths per coach (`Inventory:RacBerths:{class}`) are stored as two `seat_inventory` rows (quota `RC`, `share` 1 and 2), so two RAC passengers share one berth with the same segment-mask logic as everything else.
+- **Queue.** When a GN/TQ request falls short, the transaction rolls back and a new one takes `pg_advisory_xact_lock(queue:{journey}:{class})` *first*, then claims berths, then RAC halves (GN only), then WL places numbered from the `waitlist_queue` sequence. Requests past `WaitlistLimit` get `409 waitlist_full`. `onlyIfConfirmed` turns a shortfall into a plain "not available".
+- **Promotion.** Any release (cancel, expired hold, chart) runs under the same queue lock: RAC passengers are offered berths first, then WL passengers berths or RAC halves, in `queue_no` order; positions are renumbered with a window function. Paid bookings get `BookingStatusChanged` → email. The worker re-runs promotion every minute as a safety net.
+- **Cancellation** (per passenger, IRCTC rules simplified): confirmed ≥48 h before departure pays a flat class charge (₹60–240); 48–12 h max(flat, 25%); 12 h to chart max(flat, 50%); after chart (4 h) not allowed; confirmed Tatkal gets no refund; RAC/WL pay ₹60 clerkage until 30 min before departure. `GET /bookings/{pnr}/cancellation` quotes, `POST /bookings/{pnr}/cancel` locks the booking row, releases, records a `cancellations` row and publishes `BookingCancelled` → payment issues a partial refund keyed `cancel:{id}` (`payment.refunds`, status `PARTIALLY_REFUNDED`) → email.
+- **Chart.** At chart time the worker cancels passengers still waitlisted on paid bookings with a full refund.
 
 ### 3.4 Payment consistency
 `PENDING_PAYMENT → CONFIRMED | FAILED | EXPIRED`. Payment success webhook is idempotent (keyed on gateway `txn_id`). If payment succeeds *after* the hold expired → automatic refund event, never a ghost ticket.
@@ -145,15 +151,17 @@ catalog.coaches(id, train_id, coach_no, class, seat_count)
 catalog.fares(train_id, class, base_per_km, tatkal_surcharge ...)
 
 booking.journeys(id, train_id, journey_date, status)              -- one row per train-run
-booking.seat_inventory(journey_id, coach_no, seat_no, berth, quota, booked_mask bigint)
-      PK(journey_id, coach_no, seat_no); idx(journey_id, quota)
+booking.seat_inventory(journey_id, coach_no, seat_no, share, berth, quota, booked_mask bigint)
+      PK(journey_id, coach_no, seat_no, share); idx(journey_id, quota)   -- share 1/2 = RAC halves
 booking.bookings(id, pnr unique, user_id, journey_id, from_seq, to_seq, class, quota,
                  status, hold_expires_at, total_fare, created_at, version)
-booking.booking_passengers(id, booking_id, name, age, gender, coach_no, seat_no, status, wl_no)
+booking.booking_passengers(id, booking_id, name, age, gender, coach_no, seat_no, share,
+                           status, position, booked_status, booked_position, queue_no)
+booking.cancellations(id, booking_id, passengers int[], charge, refund, reason, created_at)
 booking.outbox(...)
 
 payment.payments(id, booking_id, amount, gateway, txn_id unique, status, created_at)
-payment.refunds(...)
+payment.refunds(id, payment_id, key unique, amount, gateway_refund_id, reason, created_at)
 ```
 - Migrations: EF Core migrations, run by each service image's `migrate` command as a **Kubernetes Job** before rollout (never on app startup).
 - `seat_inventory` partitioned by `journey_date` month; old partitions detached → archived to S3.
@@ -309,7 +317,7 @@ Each phase ends with something runnable and committed.
 | **1. Identity + Catalog** ✅ | Auth, stations/trains/routes, search API, seed data | Search Pune→Delhi returns trains via gateway |
 | **2. Booking core** ✅ | Seat inventory, segment masks, holds, PNR, booking API | Concurrency test: 500 parallel bookings on 72 seats → exactly 72 confirmed, 0 duplicates |
 | **3. Payment + Notification** ✅ | Mock gateway, webhooks, outbox → RabbitMQ → email | Book → pay → email in Mailpit; late payment auto-refunds |
-| **4. Cancel / Waitlist / RAC** | Cancellation, refund rules, WL promotion, hold-expiry worker | Cancelling a confirmed seat promotes WL1 |
+| **4. Cancel / Waitlist / RAC** ✅ | Cancellation, refund rules, WL promotion, hold-expiry worker | Cancelling a confirmed seat promotes WL1 |
 | **5. Frontend** | Design system + all screens | Full journey in browser, no console errors, AA contrast |
 | **6. Waiting room + rate limits** | Queue service, gateway admission, UI queue screen | k6: 50k virtual users at 10:00, no 5xx, fair FIFO admission |
 | **7. Kubernetes** | Helm chart, run on local kind cluster, HPA/KEDA, migrations Job | `helm install` on kind → working app |

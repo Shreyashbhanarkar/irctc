@@ -13,6 +13,8 @@ public sealed class PublishedEvents
 {
     public ConcurrentQueue<BookingConfirmed> Confirmed { get; } = new();
     public ConcurrentQueue<BookingPaymentRejected> Rejected { get; } = new();
+    public ConcurrentQueue<BookingCancelled> Cancelled { get; } = new();
+    public ConcurrentQueue<BookingStatusChanged> StatusChanged { get; } = new();
 
     public static async Task<PublishedEvents> ConnectAsync(IBus bus)
     {
@@ -27,6 +29,16 @@ public sealed class PublishedEvents
             e.Handler<BookingPaymentRejected>(c =>
             {
                 events.Rejected.Enqueue(c.Message);
+                return Task.CompletedTask;
+            });
+            e.Handler<BookingCancelled>(c =>
+            {
+                events.Cancelled.Enqueue(c.Message);
+                return Task.CompletedTask;
+            });
+            e.Handler<BookingStatusChanged>(c =>
+            {
+                events.StatusChanged.Enqueue(c.Message);
                 return Task.CompletedTask;
             });
         });

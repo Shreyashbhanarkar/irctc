@@ -2,19 +2,15 @@ import { Link } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { api, query } from '../lib/api.js'
 import { formatFare } from '../lib/format.js'
-import { formatIstInstant } from '../lib/booking.js'
+import { formatIstInstant, isBookable, quotaStatus } from '../lib/booking.js'
 import { Alert } from '../components/Alert.jsx'
 import { Skeleton } from '../components/Skeleton.jsx'
 import styles from './Availability.module.css'
 
 function Status({ quota }) {
   if (!quota.open) return <span className={styles.closed}>Opens {formatIstInstant(quota.opensAt)}</span>
-  if (quota.available === 0) return <span className={styles.full}>Not available</span>
-  return (
-    <span className={styles.available}>
-      Available <span className="num">{quota.available}</span>
-    </span>
-  )
+  const { text, tone } = quotaStatus(quota)
+  return <span className={`${styles[tone]} num`}>{text}</span>
 }
 
 /** Seats left per quota for one class of one train, with a Book action per quota. */
@@ -69,7 +65,7 @@ export function Availability({ train, date, from, to, travelClass }) {
               </td>
               <td className={`num ${styles.right}`}>{formatFare(quota.fare)}</td>
               <td className={styles.action}>
-                {quota.open && quota.available > 0 ? (
+                {isBookable(quota) ? (
                   <Link className={styles.book} to={`/book${query({ ...params, quota: quota.code })}`}>
                     Book
                   </Link>

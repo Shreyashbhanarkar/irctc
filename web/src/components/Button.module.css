@@ -51,6 +51,15 @@
   border-color: var(--gray-400);
 }
 
+.danger {
+  background: var(--color-danger);
+  color: #fff;
+}
+
+.danger:hover:not(:disabled) {
+  background: var(--red-700);
+}
+
 .ghost {
   background: transparent;
   color: var(--color-primary);

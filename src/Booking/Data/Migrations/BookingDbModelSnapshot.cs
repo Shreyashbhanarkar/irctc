@@ -23,6 +23,8 @@ namespace RailBook.Booking.Data.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.HasSequence("waitlist_queue");
+
             modelBuilder.Entity("MassTransit.EntityFrameworkCoreIntegration.InboxState", b =>
                 {
                     b.Property<long>("Id")
@@ -241,6 +243,51 @@ namespace RailBook.Booking.Data.Migrations
                     b.ToTable("outbox_state", "booking");
                 });
 
+            modelBuilder.Entity("RailBook.Booking.Data.Cancellation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("BookingId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("booking_id");
+
+                    b.Property<decimal>("Charge")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("numeric(10,2)")
+                        .HasColumnName("charge");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.PrimitiveCollection<int[]>("Passengers")
+                        .IsRequired()
+                        .HasColumnType("integer[]")
+                        .HasColumnName("passengers");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("reason");
+
+                    b.Property<decimal>("Refund")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("numeric(10,2)")
+                        .HasColumnName("refund");
+
+                    b.HasKey("Id")
+                        .HasName("pk_cancellations");
+
+                    b.HasIndex("BookingId")
+                        .HasDatabaseName("ix_cancellations_booking_id");
+
+                    b.ToTable("cancellations", "booking");
+                });
+
             modelBuilder.Entity("RailBook.Booking.Data.Journey", b =>
                 {
                     b.Property<Guid>("Id")
@@ -300,6 +347,16 @@ namespace RailBook.Booking.Data.Migrations
                         .HasColumnType("character varying(2)")
                         .HasColumnName("berth_preference");
 
+                    b.Property<int?>("BookedPosition")
+                        .HasColumnType("integer")
+                        .HasColumnName("booked_position");
+
+                    b.Property<string>("BookedStatus")
+                        .IsRequired()
+                        .HasMaxLength(4)
+                        .HasColumnType("character varying(4)")
+                        .HasColumnName("booked_status");
+
                     b.Property<string>("Coach")
                         .HasMaxLength(4)
                         .HasColumnType("character varying(4)")
@@ -317,9 +374,21 @@ namespace RailBook.Booking.Data.Migrations
                         .HasColumnType("character varying(50)")
                         .HasColumnName("name");
 
+                    b.Property<int?>("Position")
+                        .HasColumnType("integer")
+                        .HasColumnName("position");
+
+                    b.Property<long?>("QueueNo")
+                        .HasColumnType("bigint")
+                        .HasColumnName("queue_no");
+
                     b.Property<short?>("SeatNo")
                         .HasColumnType("smallint")
                         .HasColumnName("seat_no");
+
+                    b.Property<short>("Share")
+                        .HasColumnType("smallint")
+                        .HasColumnName("share");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -329,6 +398,10 @@ namespace RailBook.Booking.Data.Migrations
 
                     b.HasKey("BookingId", "Index")
                         .HasName("pk_booking_passengers");
+
+                    b.HasIndex("QueueNo")
+                        .HasDatabaseName("ix_booking_passengers_queue_no")
+                        .HasFilter("status IN ('RAC', 'WL')");
 
                     b.ToTable("booking_passengers", "booking");
                 });
@@ -428,6 +501,11 @@ namespace RailBook.Booking.Data.Migrations
                         .HasColumnType("character varying(2)")
                         .HasColumnName("quota");
 
+                    b.Property<decimal>("RefundedAmount")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("numeric(10,2)")
+                        .HasColumnName("refunded_amount");
+
                     b.Property<string>("RequestHash")
                         .IsRequired()
                         .HasMaxLength(64)
@@ -503,12 +581,12 @@ namespace RailBook.Booking.Data.Migrations
                         .HasDatabaseName("ix_bookings_hold_expires_at")
                         .HasFilter("status = 'PENDING_PAYMENT'");
 
-                    b.HasIndex("JourneyId")
-                        .HasDatabaseName("ix_bookings_journey_id");
-
                     b.HasIndex("Pnr")
                         .IsUnique()
                         .HasDatabaseName("ix_bookings_pnr");
+
+                    b.HasIndex("JourneyId", "TravelClass")
+                        .HasDatabaseName("ix_bookings_journey_id_travel_class");
 
                     b.HasIndex("UserId", "CreatedAt")
                         .HasDatabaseName("ix_bookings_user_id_created_at");
@@ -534,6 +612,10 @@ namespace RailBook.Booking.Data.Migrations
                     b.Property<short>("SeatNo")
                         .HasColumnType("smallint")
                         .HasColumnName("seat_no");
+
+                    b.Property<short>("Share")
+                        .HasColumnType("smallint")
+                        .HasColumnName("share");
 
                     b.Property<string>("Berth")
                         .IsRequired()
@@ -561,7 +643,7 @@ namespace RailBook.Booking.Data.Migrations
                         .HasColumnType("character varying(2)")
                         .HasColumnName("quota");
 
-                    b.HasKey("JourneyId", "Coach", "SeatNo")
+                    b.HasKey("JourneyId", "Coach", "SeatNo", "Share")
                         .HasName("pk_seat_inventory");
 
                     b.HasIndex("JourneyId", "Class", "Quota")
@@ -582,6 +664,16 @@ namespace RailBook.Booking.Data.Migrations
                         .HasForeignKey("InboxMessageId", "InboxConsumerId")
                         .HasPrincipalKey("MessageId", "ConsumerId")
                         .HasConstraintName("fk_outbox_message_inbox_state_inbox_message_id_inbox_consumer_");
+                });
+
+            modelBuilder.Entity("RailBook.Booking.Data.Cancellation", b =>
+                {
+                    b.HasOne("RailBook.Booking.Data.Reservation", null)
+                        .WithMany("Cancellations")
+                        .HasForeignKey("BookingId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_cancellations_bookings_booking_id");
                 });
 
             modelBuilder.Entity("RailBook.Booking.Data.Passenger", b =>
@@ -616,6 +708,8 @@ namespace RailBook.Booking.Data.Migrations
 
             modelBuilder.Entity("RailBook.Booking.Data.Reservation", b =>
                 {
+                    b.Navigation("Cancellations");
+
                     b.Navigation("Passengers");
                 });
 #pragma warning restore 612, 618

@@ -9,6 +9,12 @@ public sealed class InventoryOptions
 
     /// <summary>Share of each class's berths set aside per quota; the rest is General (GN).</summary>
     public Dictionary<string, double> Quotas { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Side-lower berths per coach kept for RAC (two passengers share each)
+    /// instead of being sold whole. Only classes with side berths have RAC.
+    /// </summary>
+    public Dictionary<string, int> RacBerths { get; init; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 /// <param name="Prefix">Coach prefix as painted on the coach: S1, B2, A1...</param>
@@ -25,7 +31,16 @@ public static class Quotas
     public const string Ladies = "LD";
     public const string Senior = "SS";
 
+    /// <summary>
+    /// Not a quota anyone books: the pool of RAC half-berths, reachable only
+    /// from General quota once its berths are gone.
+    /// </summary>
+    public const string Rac = "RC";
+
     public static readonly IReadOnlyList<string> All = [General, Tatkal, Ladies, Senior];
+
+    /// <summary>Quotas that waitlist once full; Ladies and Senior Citizen simply close.</summary>
+    public static bool HasWaitlist(string quota) => quota is General or Tatkal;
 
     public static readonly IReadOnlyDictionary<string, string> Names = new Dictionary<string, string>
     {
@@ -79,7 +94,7 @@ public static class CoachLayouts
         quota == Quotas.General || !(Excluded.TryGetValue(travelClass, out var excluded) && excluded.Contains(quota));
 }
 
-public sealed record SeatSpec(string Class, string Coach, short CoachOrder, short SeatNo, string Berth, string Quota);
+public sealed record SeatSpec(string Class, string Coach, short CoachOrder, short SeatNo, string Berth, string Quota, short Share = 0);
 
 /// <summary>Builds the full seat list for one journey. Deterministic for a given train and configuration.</summary>
 public static class SeatPlan
@@ -96,13 +111,25 @@ public static class SeatPlan
             }
 
             var coachCount = options.Coaches.GetValueOrDefault(layout.Class, 1);
+            var racPerCoach = HasRac(layout) ? options.RacBerths.GetValueOrDefault(layout.Class, 0) : 0;
             var classSeats = new List<(string Coach, short Order, short SeatNo, string Berth)>();
             for (var c = 1; c <= coachCount; c++)
             {
                 order++;
+                var coach = $"{layout.Prefix}{c}";
+                var rac = 0;
                 for (short n = 1; n <= layout.Seats; n++)
                 {
-                    classSeats.Add(($"{layout.Prefix}{c}", order, n, layout.BerthAt(n)));
+                    var berth = layout.BerthAt(n);
+                    if (berth == "SL" && rac < racPerCoach)
+                    {
+                        // A RAC berth is two half-berth rows; each RAC passenger takes one.
+                        seats.Add(new SeatSpec(layout.Class, coach, order, n, berth, Quotas.Rac, 1));
+                        seats.Add(new SeatSpec(layout.Class, coach, order, n, berth, Quotas.Rac, 2));
+                        rac++;
+                        continue;
+                    }
+                    classSeats.Add((coach, order, n, berth));
                 }
             }
 
@@ -111,6 +138,8 @@ public static class SeatPlan
         }
         return seats;
     }
+
+    public static bool HasRac(CoachLayout layout) => layout.Pattern.Contains("SL");
 
     /// <summary>
     /// Tatkal comes off the back of the rake, Senior Citizen takes lower berths

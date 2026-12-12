@@ -14,7 +14,11 @@ builder.AddServiceDefaults("payment");
 builder.AddServiceDatabase<PaymentDb>(PaymentDb.Schema);
 builder.AddRailBookAuthentication();
 builder.Services.AddValidation();
-builder.AddMessaging<PaymentDb>("payment", bus => bus.AddConsumer<BookingPaymentRejectedConsumer>());
+builder.AddMessaging<PaymentDb>("payment", bus =>
+{
+    bus.AddConsumer<BookingPaymentRejectedConsumer>();
+    bus.AddConsumer<BookingCancelledConsumer>();
+});
 
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.Configure<GatewayOptions>(builder.Configuration.GetSection(GatewayOptions.Section));
