@@ -1,0 +1,14 @@
+**/bin/
+**/obj/
+**/TestResults/
+**/node_modules/
+**/.vs/
+**/.idea/
+.git/
+.github/
+docs/
+deploy/
+loadtest/
+web/
+*.md
+.env

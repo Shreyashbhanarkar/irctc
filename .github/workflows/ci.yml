@@ -1,0 +1,167 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  DOTNET_VERSION: "10.0.x"
+  NODE_VERSION: "22"
+  DOTNET_NOLOGO: "true"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+  SOLUTION: RailBook.slnx
+
+jobs:
+  detect:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    outputs:
+      dotnet: ${{ steps.gate.outputs.dotnet }}
+      web: ${{ steps.gate.outputs.web }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: changes
+        with:
+          filters: |
+            dotnet:
+              - 'src/**'
+              - 'tests/**'
+              - '*.slnx'
+              - 'Directory.*.props'
+              - 'global.json'
+              - 'nuget.config'
+              - '.github/workflows/ci.yml'
+            web:
+              - 'web/**'
+              - '.github/workflows/ci.yml'
+
+      # Jobs only run when the code they test exists, so main stays green
+      # while the repo is being scaffolded phase by phase.
+      - id: gate
+        env:
+          DOTNET_CHANGED: ${{ steps.changes.outputs.dotnet }}
+          WEB_CHANGED: ${{ steps.changes.outputs.web }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          dotnet=false; web=false
+          if [[ -f "$SOLUTION" ]] && [[ "$DOTNET_CHANGED" == "true" || "$FORCE" == "true" ]]; then dotnet=true; fi
+          if [[ -f web/package.json ]] && [[ "$WEB_CHANGED" == "true" || "$FORCE" == "true" ]]; then web=true; fi
+          echo "dotnet=$dotnet" >> "$GITHUB_OUTPUT"
+          echo "web=$web" >> "$GITHUB_OUTPUT"
+          echo "dotnet=$dotnet web=$web"
+
+  dotnet:
+    name: .NET build & test
+    needs: detect
+    if: needs.detect.outputs.dotnet == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Cache NuGet packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'Directory.Packages.props', 'Directory.Build.props', 'global.json') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - name: Restore
+        run: dotnet restore "$SOLUTION"
+
+      - name: Build
+        run: dotnet build "$SOLUTION" --no-restore -c Release -warnaserror
+
+      # Integration tests use Testcontainers (real Postgres / Redis / RabbitMQ);
+      # Docker is available on ubuntu-latest runners.
+      - name: Test
+        run: >
+          dotnet test --solution "$SOLUTION" --no-build -c Release
+          --results-directory ./TestResults
+          --report-trx
+          --coverage --coverage-output-format cobertura
+
+      - name: Coverage report
+        if: always()
+        uses: danielpalme/ReportGenerator-GitHub-Action@fd404d06b34ea07a99ad9bf691bfc0b2cb9fcdb4 # v5.6.3
+        with:
+          reports: "TestResults/**/*.cobertura.xml"
+          targetdir: coverage
+          reporttypes: "MarkdownSummaryGithub;Cobertura"
+
+      - name: Publish coverage summary
+        if: always()
+        run: |
+          if [[ -f coverage/SummaryGithub.md ]]; then cat coverage/SummaryGithub.md >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dotnet-test-results
+          path: |
+            TestResults/**/*.trx
+            coverage/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  web:
+    name: Web lint, test & build
+    needs: detect
+    if: needs.detect.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test -- --run
+      - run: npm run build
+
+  # Single required status check for branch protection: passes when every
+  # job that was supposed to run succeeded (skipped jobs are fine).
+  ci-ok:
+    name: CI OK
+    if: always()
+    needs: [detect, dotnet, web]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Job results: $RESULTS"
+          for r in $RESULTS; do
+            if [[ "$r" == "failure" || "$r" == "cancelled" ]]; then exit 1; fi
+          done

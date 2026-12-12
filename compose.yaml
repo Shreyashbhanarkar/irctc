@@ -1,0 +1,88 @@
+# Local stack: everything runs in containers.
+#   docker compose up -d --build        start
+#   docker compose logs -f gateway      follow a service
+#   docker compose down                 stop (keep data)
+#   docker compose down -v              stop and wipe data
+name: railbook
+
+x-dotnet-env: &dotnet-env
+  ASPNETCORE_ENVIRONMENT: Development
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://dashboard:18889
+  OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: railbook
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-railbook_local}
+      POSTGRES_DB: railbook
+    command: >
+      postgres -c max_connections=300 -c shared_buffers=256MB
+               -c log_min_duration_statement=250
+    ports: ["5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/docker/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U railbook -d railbook"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    command: ["valkey-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+    ports: ["6379:6379"]
+    volumes: [valkeydata:/data]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: railbook
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-railbook_local}
+    ports:
+      - "5672:5672"
+      - "15672:15672" # management UI
+    volumes: [rabbitdata:/var/lib/rabbitmq]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "8025:8025" # inbox UI
+      - "1025:1025" # SMTP
+
+  # Traces, metrics and logs from every .NET service (OTLP).
+  dashboard:
+    image: mcr.microsoft.com/dotnet/aspire-dashboard:latest
+    environment:
+      ASPIRE_DASHBOARD_UNSECURED_ALLOW_ANONYMOUS: "true"
+    ports: ["18888:18888"]
+
+  gateway:
+    build:
+      context: .
+      dockerfile: src/Gateway/Dockerfile
+    image: railbook/gateway:local
+    environment:
+      <<: *dotnet-env
+    ports: ["8080:8080"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      valkey: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+
+volumes:
+  pgdata:
+  valkeydata:
+  rabbitdata:

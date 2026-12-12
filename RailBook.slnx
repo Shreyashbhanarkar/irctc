@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/BuildingBlocks/RailBook.BuildingBlocks.csproj" />
+    <Project Path="src/Gateway/RailBook.Gateway.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/RailBook.Gateway.Tests/RailBook.Gateway.Tests.csproj" />
+  </Folder>
+</Solution>

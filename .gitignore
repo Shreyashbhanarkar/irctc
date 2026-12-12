@@ -1,0 +1,17 @@
+bin/
+obj/
+TestResults/
+coverage/
+*.user
+.vs/
+.idea/
+.vscode/*
+!.vscode/extensions.json
+node_modules/
+web/dist/
+.env
+*.env.local
+.terraform/
+*.tfstate
+*.tfstate.*
+tfplan
