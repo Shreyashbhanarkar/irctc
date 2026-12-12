@@ -30,9 +30,10 @@ export function AuthProvider({ children }) {
   const refresh = useCallback(() => {
     if (!refreshPromise.current) {
       refreshPromise.current = api('/api/auth/refresh', { method: 'POST' })
+        // 204 (no session cookie) resolves to null: an anonymous visit, not an error.
         .then((session) => {
           applySession(session)
-          return true
+          return Boolean(session)
         })
         .catch(() => {
           applySession(null)

@@ -7,6 +7,7 @@ import { Alert } from '../components/Alert.jsx'
 import { Button } from '../components/Button.jsx'
 import { Skeleton } from '../components/Skeleton.jsx'
 import styles from './PayPage.module.css'
+import { usePageTitle } from '../components/usePageTitle.js'
 
 const METHODS = [
   { code: 'upi', name: 'UPI', hint: 'Any UPI app' },
@@ -23,6 +24,7 @@ export function PayPage() {
   const { orderId } = useParams()
   const navigate = useNavigate()
   const [method, setMethod] = useState('upi')
+  usePageTitle('RailPay checkout')
 
   const order = useQuery({
     queryKey: ['mock-order', orderId],

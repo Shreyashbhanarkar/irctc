@@ -10,8 +10,10 @@ import { Field, TextInput } from '../components/Field.jsx'
 import { StatusBadge } from '../components/StatusBadge.jsx'
 import { PassengerTable } from './BookingPage.jsx'
 import styles from './Booking.module.css'
+import { usePageTitle } from '../components/usePageTitle.js'
 
 export function PnrPage() {
+  usePageTitle('PNR status')
   const [search, setSearch] = useSearchParams()
   const pnr = search.get('pnr') ?? ''
   const [input, setInput] = useState(pnr)

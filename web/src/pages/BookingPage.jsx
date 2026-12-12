@@ -11,6 +11,7 @@ import { Skeleton } from '../components/Skeleton.jsx'
 import { StatusBadge } from '../components/StatusBadge.jsx'
 import { JourneyHeader } from './BookPage.jsx'
 import styles from './Booking.module.css'
+import { usePageTitle } from '../components/usePageTitle.js'
 
 const GENDER = { M: 'Male', F: 'Female', T: 'Transgender' }
 const STATUS_TONE = { CNF: styles.cnf, RAC: styles.waiting, WL: styles.waiting }
@@ -29,7 +30,7 @@ function useCountdown(instant) {
 export function PassengerTable({ passengers, showPersonal = true }) {
   return (
     <div className={styles.tableWrap}>
-      <table className={styles.table}>
+      <table className={`${styles.table} ${styles.stacked}`}>
         <thead>
           <tr>
             <th scope="col">#</th>
@@ -44,13 +45,13 @@ export function PassengerTable({ passengers, showPersonal = true }) {
         <tbody>
           {passengers.map((p) => (
             <tr key={p.number}>
-              <td className="num">{p.number}</td>
-              {showPersonal && <td className={styles.strong}>{p.name}</td>}
-              {showPersonal && <td className="num">{p.age}</td>}
-              {showPersonal && <td>{GENDER[p.gender] ?? p.gender}</td>}
-              <td className={`num ${styles.muted}`}>{statusLabel(p.bookedStatus, p.bookedPosition)}</td>
-              <td className={`num ${STATUS_TONE[p.status] ?? styles.muted}`}>{statusLabel(p.status, p.position)}</td>
-              <td className="num">{berthLabel(p)}</td>
+              <td className="num" data-label="Passenger">{p.number}</td>
+              {showPersonal && <td className={styles.strong} data-label="Name">{p.name}</td>}
+              {showPersonal && <td className="num" data-label="Age">{p.age}</td>}
+              {showPersonal && <td data-label="Gender">{GENDER[p.gender] ?? p.gender}</td>}
+              <td className={`num ${styles.muted}`} data-label="Booked as">{statusLabel(p.bookedStatus, p.bookedPosition)}</td>
+              <td className={`num ${STATUS_TONE[p.status] ?? styles.muted}`} data-label="Status now">{statusLabel(p.status, p.position)}</td>
+              <td className="num" data-label="Coach / Berth">{berthLabel(p)}</td>
             </tr>
           ))}
         </tbody>
@@ -334,6 +335,7 @@ export function BookingPage() {
   const { pnr } = useParams()
   const [search] = useSearchParams()
   const paymentId = search.get('payment')
+  usePageTitle(`PNR ${pnr}`)
   const queryClient = useQueryClient()
 
   // Back from the provider: the outcome arrives by webhook and event, so poll

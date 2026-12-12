@@ -7,8 +7,10 @@ import { Skeleton } from '../components/Skeleton.jsx'
 import { StatusBadge } from '../components/StatusBadge.jsx'
 import { ticketStatus } from '../lib/booking.js'
 import styles from './Booking.module.css'
+import { usePageTitle } from '../components/usePageTitle.js'
 
 export function MyBookingsPage() {
+  usePageTitle('Your bookings')
   const { data, isPending, isError, error } = useQuery({
     queryKey: ['bookings'],
     queryFn: ({ signal }) => api('/api/bookings', { auth: true, signal }),

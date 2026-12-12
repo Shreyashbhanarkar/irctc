@@ -2,6 +2,7 @@ import { Link } from 'react-router'
 import { SearchForm } from '../components/SearchForm.jsx'
 import { addDays, todayIst } from '../lib/format.js'
 import styles from './SearchPage.module.css'
+import { usePageTitle } from '../components/usePageTitle.js'
 
 const POPULAR_ROUTES = [
   ['NDLS', 'New Delhi', 'MMCT', 'Mumbai Central'],
@@ -20,6 +21,7 @@ const RULES = [
 ]
 
 export function SearchPage() {
+  usePageTitle(null)
   const tomorrow = addDays(todayIst(), 1)
 
   return (

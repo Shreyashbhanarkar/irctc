@@ -10,6 +10,7 @@ import { Button } from '../components/Button.jsx'
 import { Field, SelectInput, TextInput } from '../components/Field.jsx'
 import { Skeleton } from '../components/Skeleton.jsx'
 import styles from './Booking.module.css'
+import { usePageTitle } from '../components/usePageTitle.js'
 
 const emptyPassenger = () => ({ name: '', age: '', gender: '', berthPreference: '' })
 
@@ -259,6 +260,7 @@ export function BookPage() {
   const [search] = useSearchParams()
   const params = Object.fromEntries(['train', 'date', 'from', 'to', 'class', 'quota'].map((k) => [k, search.get(k) ?? '']))
   const lookup = { train: params.train, date: params.date, from: params.from, to: params.to, class: params.class }
+  usePageTitle('Passenger details')
 
   const { data, isPending, isError, error } = useQuery({
     queryKey: ['availability', lookup],

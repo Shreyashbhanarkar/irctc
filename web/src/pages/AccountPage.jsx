@@ -2,8 +2,10 @@ import { Navigate, useLocation } from 'react-router'
 import { useAuth } from '../lib/auth.jsx'
 import { Skeleton } from '../components/Skeleton.jsx'
 import styles from './AccountPage.module.css'
+import { usePageTitle } from '../components/usePageTitle.js'
 
 export function AccountPage() {
+  usePageTitle('Your account')
   const { status, user } = useAuth()
   const location = useLocation()
 

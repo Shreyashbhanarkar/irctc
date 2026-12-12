@@ -145,6 +145,11 @@
   flex: 1;
 }
 
+/* Focused programmatically after navigation; no ring for a non-interactive region. */
+.main:focus {
+  outline: none;
+}
+
 .footer {
   border-top: 1px solid var(--color-border);
   background: var(--color-surface);

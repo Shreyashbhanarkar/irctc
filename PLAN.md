@@ -206,6 +206,13 @@ The reference is booking tools people use under pressure (airline GDS screens, D
 
 **Screens:** Search → Results → Passenger details → Review & pay (hold countdown visible) → Ticket/PNR · My bookings · PNR status · Waiting room · Login/Register · Admin (trains, schedules, quotas).
 
+How it is held to that (phase 5):
+- `src/styles/tokens.test.js` checks every text/background token pair the components use against WCAG AA (4.5:1); a runtime scan of each screen found no text below AA.
+- Every route sets its own `<title>`, focus moves to `<main>` after client-side navigation, and there is a skip link.
+- Anonymous page loads make no failing requests: `/api/auth/refresh` answers `204` when there is no session cookie.
+- Passenger tables collapse into labelled cards under 640px so status and berth never hide behind a sideways scroll.
+- *Deferred:* the Admin screens need catalog write APIs and an admin role. They are not part of the v1 booking journey and are left for after phase 9.
+
 ---
 
 ## 7. Repository layout
@@ -318,7 +325,7 @@ Each phase ends with something runnable and committed.
 | **2. Booking core** ✅ | Seat inventory, segment masks, holds, PNR, booking API | Concurrency test: 500 parallel bookings on 72 seats → exactly 72 confirmed, 0 duplicates |
 | **3. Payment + Notification** ✅ | Mock gateway, webhooks, outbox → RabbitMQ → email | Book → pay → email in Mailpit; late payment auto-refunds |
 | **4. Cancel / Waitlist / RAC** ✅ | Cancellation, refund rules, WL promotion, hold-expiry worker | Cancelling a confirmed seat promotes WL1 |
-| **5. Frontend** | Design system + all screens | Full journey in browser, no console errors, AA contrast |
+| **5. Frontend** ✅ | Design system + all screens | Full journey in browser, no console errors, AA contrast |
 | **6. Waiting room + rate limits** | Queue service, gateway admission, UI queue screen | k6: 50k virtual users at 10:00, no 5xx, fair FIFO admission |
 | **7. Kubernetes** | Helm chart, run on local kind cluster, HPA/KEDA, migrations Job | `helm install` on kind → working app |
 | **8. AWS + CD** | Terraform, OIDC roles, `build-images`, `deploy`, `web-deploy`, `infra`, `teardown` workflows, External Secrets, WAF | Merge to `main` auto-deploys to dev; tag deploys to prod after approval; failed smoke test auto-rolls back |

@@ -6,6 +6,7 @@ import { Alert } from '../components/Alert.jsx'
 import { Button } from '../components/Button.jsx'
 import { Field, TextInput } from '../components/Field.jsx'
 import styles from './AuthPages.module.css'
+import { usePageTitle } from '../components/usePageTitle.js'
 
 function useAfterAuth() {
   const location = useLocation()
@@ -27,6 +28,7 @@ function PasswordInput(props) {
 }
 
 function AuthCard({ title, subtitle, children, footer }) {
+  usePageTitle(title)
   return (
     <div className={styles.page}>
       <div className={styles.card}>
