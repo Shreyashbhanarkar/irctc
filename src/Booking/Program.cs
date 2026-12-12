@@ -6,6 +6,7 @@ using RailBook.Booking.Inventory;
 using RailBook.BuildingBlocks;
 using RailBook.BuildingBlocks.Auth;
 using RailBook.BuildingBlocks.Persistence;
+using RailBook.Messaging;
 
 var builder = WebApplication.CreateBuilder(args);
 var migrating = MigrationCommand.IsRequested(args);
@@ -14,6 +15,7 @@ builder.AddServiceDefaults("booking");
 builder.AddServiceDatabase<BookingDb>(BookingDb.Schema);
 builder.AddRailBookAuthentication();
 builder.Services.AddValidation();
+builder.AddMessaging<BookingDb>("booking", bus => bus.AddConsumer<PaymentSucceededConsumer>());
 
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.Configure<BookingOptions>(builder.Configuration.GetSection(BookingOptions.Section));
@@ -43,7 +45,7 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapDefaultEndpoints();
-app.MapBookingEndpoints(builder.Configuration.GetSection(BookingOptions.Section).Get<BookingOptions>() ?? new BookingOptions());
+app.MapBookingEndpoints();
 
 await app.RunAsync();
 return 0;

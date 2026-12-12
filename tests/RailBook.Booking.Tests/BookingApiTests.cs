@@ -1,8 +1,10 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using MassTransit.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using RailBook.BuildingBlocks.Time;
+using RailBook.Messaging.Contracts;
 
 namespace RailBook.Booking.Tests;
 
@@ -155,24 +157,50 @@ public sealed class BookingApiTests(BookingApiFactory factory) : IClassFixture<B
         Assert.Equal(HttpStatusCode.Created, (await Book(client, Request(date, "CCC", "EEE"))).StatusCode);
     }
 
-    [Fact]
-    public async Task Confirming_a_hold_confirms_it_once()
+    private static async Task<JsonElement> Get(HttpClient client, string? pnr) =>
+        await client.GetFromJsonAsync<JsonElement>($"/api/bookings/{pnr}", Ct);
+
+    private async Task<Guid> BookingId(string? pnr)
     {
-        using var client = factory.ClientFor();
-        var pnr = (await Json(await Book(client, Request(FreshDate())))).GetProperty("pnr").GetString();
+        using var client = factory.CreateClient();
+        return (await client.GetFromJsonAsync<JsonElement>($"/internal/bookings/{pnr}", Ct)).GetProperty("id").GetGuid();
+    }
 
-        var confirmed = await client.PostAsync(new Uri($"/api/bookings/{pnr}/confirm", UriKind.Relative), null, Ct);
-        var again = await client.PostAsync(new Uri($"/api/bookings/{pnr}/confirm", UriKind.Relative), null, Ct);
-
-        var ticket = await Json(confirmed);
-        Assert.Equal("CONFIRMED", ticket.GetProperty("status").GetString());
-        Assert.Equal("CNF", ticket.GetProperty("passengers")[0].GetProperty("status").GetString());
-        Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
-        Assert.Equal("already_confirmed", await Code(again));
+    private async Task<PaymentSucceeded> Pay(string? pnr, decimal amount)
+    {
+        await factory.EventsAsync();
+        var paid = new PaymentSucceeded(Guid.CreateVersion7(), await BookingId(pnr), pnr!, amount, $"pay_{Guid.NewGuid():N}", factory.Clock.GetUtcNow());
+        await factory.Harness.Bus.Publish(paid, Ct);
+        return paid;
     }
 
     [Fact]
-    public async Task Expired_holds_cannot_be_paid_and_their_berths_return_to_sale()
+    public async Task Payment_confirms_the_hold_and_publishes_the_ticket_once()
+    {
+        var userId = Guid.CreateVersion7();
+        using var client = factory.ClientFor(userId);
+        var pnr = (await Json(await Book(client, Request(FreshDate(), passengers: [Passenger(), Passenger("Ravi Verma", 36, "M")])))).GetProperty("pnr").GetString();
+
+        var paid = await Pay(pnr, 1000m);
+        var events = await factory.EventsAsync();
+        await WaitUntil(() => events.Confirmed.Any(m => m.Pnr == pnr));
+
+        // The same payment, delivered again: no second ticket.
+        await factory.Harness.Bus.Publish(paid, Ct);
+
+        var ticket = await Get(client, pnr);
+        Assert.Equal("CONFIRMED", ticket.GetProperty("status").GetString());
+        Assert.Equal("CNF", ticket.GetProperty("passengers")[0].GetProperty("status").GetString());
+        await Task.Delay(TimeSpan.FromSeconds(2), Ct);
+        var confirmed = Assert.Single(events.Confirmed, m => m.Pnr == pnr);
+        Assert.Equal($"{userId:N}@example.com", confirmed.ContactEmail);
+        Assert.Equal(2, confirmed.Passengers.Count);
+        Assert.Equal(paid.PaymentId, confirmed.PaymentId);
+        Assert.DoesNotContain(events.Rejected, m => m.Pnr == pnr);
+    }
+
+    [Fact]
+    public async Task Payment_after_the_hold_expired_is_rejected_for_refund_and_berths_return_to_sale()
     {
         var date = FreshDate();
         using var client = factory.ClientFor();
@@ -181,14 +209,66 @@ public sealed class BookingApiTests(BookingApiFactory factory) : IClassFixture<B
         Assert.Equal(before - 2, await Available(date));
 
         factory.Clock.Advance(TimeSpan.FromMinutes(11));
-        var late = await client.PostAsync(new Uri($"/api/bookings/{pnr}/confirm", UriKind.Relative), null, Ct);
+        var paid = await Pay(pnr, 1000m);
         await factory.Services.GetRequiredService<Bookings.HoldSweeper>().SweepAsync(Ct);
 
-        Assert.Equal(HttpStatusCode.Conflict, late.StatusCode);
-        Assert.Equal("hold_expired", await Code(late));
-        var booking = await client.GetFromJsonAsync<JsonElement>($"/api/bookings/{pnr}", Ct);
-        Assert.Equal("EXPIRED", booking.GetProperty("status").GetString());
+        var events = await factory.EventsAsync();
+        await WaitUntil(() => events.Rejected.Any(m => m.PaymentId == paid.PaymentId));
+        Assert.Equal("EXPIRED", (await Get(client, pnr)).GetProperty("status").GetString());
         Assert.Equal(before, await Available(date));
+        Assert.DoesNotContain(events.Confirmed, m => m.Pnr == pnr);
+    }
+
+    [Fact]
+    public async Task Payment_for_the_wrong_amount_is_rejected()
+    {
+        using var client = factory.ClientFor();
+        var pnr = (await Json(await Book(client, Request(FreshDate())))).GetProperty("pnr").GetString();
+
+        var paid = await Pay(pnr, 1m);
+
+        var events = await factory.EventsAsync();
+        await WaitUntil(() => events.Rejected.Any(m => m.PaymentId == paid.PaymentId));
+        Assert.Equal("PENDING_PAYMENT", (await Get(client, pnr)).GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task A_second_payment_for_a_confirmed_booking_is_rejected()
+    {
+        using var client = factory.ClientFor();
+        var pnr = (await Json(await Book(client, Request(FreshDate())))).GetProperty("pnr").GetString();
+        var first = await Pay(pnr, 500m);
+        var events = await factory.EventsAsync();
+        await WaitUntil(() => events.Confirmed.Any(m => m.PaymentId == first.PaymentId));
+
+        var second = await Pay(pnr, 500m);
+
+        await WaitUntil(() => events.Rejected.Any(m => m.PaymentId == second.PaymentId));
+    }
+
+    [Fact]
+    public async Task Internal_lookup_gives_payment_what_it_needs()
+    {
+        var userId = Guid.CreateVersion7();
+        using var client = factory.ClientFor(userId);
+        var pnr = (await Json(await Book(client, Request(FreshDate())))).GetProperty("pnr").GetString();
+        using var internalClient = factory.CreateClient();
+
+        var summary = await internalClient.GetFromJsonAsync<JsonElement>($"/internal/bookings/{pnr}", Ct);
+
+        Assert.Equal(userId, summary.GetProperty("userId").GetGuid());
+        Assert.Equal(500m, summary.GetProperty("totalFare").GetDecimal());
+        Assert.Equal("PENDING_PAYMENT", summary.GetProperty("status").GetString());
+        Assert.Equal($"{userId:N}@example.com", summary.GetProperty("contactEmail").GetString());
+    }
+
+    private static async Task WaitUntil(Func<bool> condition)
+    {
+        for (var i = 0; i < 100 && !condition(); i++)
+        {
+            await Task.Delay(100, Ct);
+        }
+        Assert.True(condition());
     }
 
     [Fact]

@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\BuildingBlocks\RailBook.BuildingBlocks.csproj" />
+    <ProjectReference Include="..\Messaging\RailBook.Messaging.csproj" />
   </ItemGroup>
 
   <ItemGroup>

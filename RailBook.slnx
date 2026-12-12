@@ -3,6 +3,9 @@
     <Project Path="src/Booking/RailBook.Booking.csproj" />
     <Project Path="src/BuildingBlocks/RailBook.BuildingBlocks.csproj" />
     <Project Path="src/Catalog/RailBook.Catalog.csproj" />
+    <Project Path="src/Messaging/RailBook.Messaging.csproj" />
+    <Project Path="src/Notification/RailBook.Notification.csproj" />
+    <Project Path="src/Payment/RailBook.Payment.csproj" />
     <Project Path="src/Gateway/RailBook.Gateway.csproj" />
     <Project Path="src/Identity/RailBook.Identity.csproj" />
   </Folder>
@@ -11,5 +14,7 @@
     <Project Path="tests/RailBook.Catalog.Tests/RailBook.Catalog.Tests.csproj" />
     <Project Path="tests/RailBook.Gateway.Tests/RailBook.Gateway.Tests.csproj" />
     <Project Path="tests/RailBook.Identity.Tests/RailBook.Identity.Tests.csproj" />
+    <Project Path="tests/RailBook.Notification.Tests/RailBook.Notification.Tests.csproj" />
+    <Project Path="tests/RailBook.Payment.Tests/RailBook.Payment.Tests.csproj" />
   </Folder>
 </Solution>

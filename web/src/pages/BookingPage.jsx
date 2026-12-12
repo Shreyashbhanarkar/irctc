@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, useParams } from 'react-router'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError } from '../lib/api.js'
 import { formatFare } from '../lib/format.js'
@@ -56,26 +56,27 @@ export function PassengerTable({ passengers, showPersonal = true }) {
   )
 }
 
-function PaymentPanel({ booking }) {
+function PaymentPanel({ booking, payment }) {
   const queryClient = useQueryClient()
+  const navigate = useNavigate()
   const seconds = useCountdown(booking.holdExpiresAt)
   const expired = seconds === 0
+  const confirming = payment?.status === 'SUCCEEDED'
 
-  const refresh = (data) => {
-    queryClient.setQueryData(['booking', booking.pnr], data)
-    queryClient.invalidateQueries({ queryKey: ['bookings'] })
-    queryClient.invalidateQueries({ queryKey: ['availability'] })
-  }
   const pay = useMutation({
-    mutationFn: () => api(`/api/bookings/${booking.pnr}/confirm`, { method: 'POST', auth: true }),
-    onSuccess: refresh,
+    mutationFn: () => api('/api/payments', { method: 'POST', auth: true, body: { pnr: booking.pnr } }),
+    onSuccess: (started) => navigate(started.checkoutUrl),
     onError: (error) => {
       if (error instanceof ApiError && error.status === 409) queryClient.invalidateQueries({ queryKey: ['booking', booking.pnr] })
     },
   })
   const release = useMutation({
     mutationFn: () => api(`/api/bookings/${booking.pnr}/release`, { method: 'POST', auth: true }),
-    onSuccess: refresh,
+    onSuccess: (data) => {
+      queryClient.setQueryData(['booking', booking.pnr], data)
+      queryClient.invalidateQueries({ queryKey: ['bookings'] })
+      queryClient.invalidateQueries({ queryKey: ['availability'] })
+    },
   })
 
   return (
@@ -83,21 +84,32 @@ function PaymentPanel({ booking }) {
       <h2 id="pay-heading" className={styles.panelTitle}>
         Payment
       </h2>
-      <div className={styles.hold} role="timer" aria-live="off">
-        <span>Seats held for</span>
-        <span className={`${styles.countdown} num ${seconds !== null && seconds < 120 ? styles.countdownLow : ''}`}>{expired ? 'Expired' : formatCountdown(seconds ?? 0)}</span>
-      </div>
+      {!confirming && (
+        <div className={styles.hold} role="timer" aria-live="off">
+          <span>Seats held for</span>
+          <span className={`${styles.countdown} num ${seconds !== null && seconds < 120 ? styles.countdownLow : ''}`}>{expired ? 'Expired' : formatCountdown(seconds ?? 0)}</span>
+        </div>
+      )}
       <FareList fare={booking.fare} quota={booking.quota} />
       <div className={styles.panelBody}>
-        {pay.isError && <Alert tone="error" title="Payment didn't go through">{pay.error.message}</Alert>}
-        {release.isError && <Alert tone="error">{release.error.message}</Alert>}
-        <Button block loading={pay.isPending} disabled={expired || release.isPending} onClick={() => pay.mutate()}>
-          Pay {formatFare(booking.fare.total)}
-        </Button>
-        <Button block variant="ghost" loading={release.isPending} disabled={pay.isPending} onClick={() => release.mutate()}>
-          Cancel and release seats
-        </Button>
-        <p className={styles.muted}>Test mode: payment is simulated and no money is charged.</p>
+        {confirming ? (
+          <p className={styles.confirming} role="status">
+            <span className={styles.spinner} aria-hidden="true" />
+            Payment received. Confirming your berths…
+          </p>
+        ) : (
+          <>
+            {pay.isError && <Alert tone="error" title="Couldn't start the payment">{pay.error.message}</Alert>}
+            {release.isError && <Alert tone="error">{release.error.message}</Alert>}
+            <Button block loading={pay.isPending} disabled={expired || release.isPending} onClick={() => pay.mutate()}>
+              Pay {formatFare(booking.fare.total)}
+            </Button>
+            <Button block variant="ghost" loading={release.isPending} disabled={pay.isPending} onClick={() => release.mutate()}>
+              Cancel and release seats
+            </Button>
+            <p className={styles.muted}>You'll be taken to the payment provider (test mode, no money is charged).</p>
+          </>
+        )}
       </div>
     </section>
   )
@@ -124,6 +136,33 @@ function FareList({ fare, quota }) {
   )
 }
 
+function PaymentBanner({ booking, payment }) {
+  if (!payment) return null
+  if (payment.status === 'FAILED' && booking.status === 'PENDING_PAYMENT') {
+    return (
+      <Alert tone="error" title="Payment didn't go through">
+        {payment.failureReason} Your seats are still held, so you can try again.
+      </Alert>
+    )
+  }
+  if (payment.status === 'REFUNDED') {
+    return (
+      <Alert tone="warning" title={`We've refunded ${formatFare(payment.amount)}`}>
+        The payment reached us after the hold on these seats had ended, so it has gone back to your original payment method.
+        A confirmation is on its way by email.
+      </Alert>
+    )
+  }
+  if (payment.status === 'SUCCEEDED' && booking.status !== 'PENDING_PAYMENT' && booking.status !== 'CONFIRMED') {
+    return (
+      <Alert tone="warning" title="Your payment is being refunded">
+        It arrived after the hold on these seats had ended. The full amount goes back to your original payment method.
+      </Alert>
+    )
+  }
+  return null
+}
+
 function StatusBanner({ booking }) {
   switch (booking.status) {
     case 'CONFIRMED':
@@ -147,10 +186,32 @@ function StatusBanner({ booking }) {
 
 export function BookingPage() {
   const { pnr } = useParams()
+  const [search] = useSearchParams()
+  const paymentId = search.get('payment')
+  const queryClient = useQueryClient()
+
+  // Back from the provider: the outcome arrives by webhook and event, so poll
+  // the payment and the booking until both have settled.
+  const payment = useQuery({
+    queryKey: ['payment', paymentId],
+    queryFn: ({ signal }) => api(`/api/payments/${paymentId}`, { auth: true, signal }),
+    enabled: Boolean(paymentId),
+    refetchInterval: (query) => (['CREATED', 'SUCCEEDED'].includes(query.state.data?.status) ? 1500 : false),
+  })
   const { data: booking, isPending, isError, error } = useQuery({
     queryKey: ['booking', pnr],
     queryFn: ({ signal }) => api(`/api/bookings/${pnr}`, { auth: true, signal }),
+    refetchInterval: (query) =>
+      payment.data?.status === 'SUCCEEDED' && query.state.data?.status === 'PENDING_PAYMENT' ? 1500 : false,
   })
+
+  const settled = booking && booking.status !== 'PENDING_PAYMENT'
+  useEffect(() => {
+    if (settled) {
+      queryClient.invalidateQueries({ queryKey: ['bookings'] })
+      queryClient.invalidateQueries({ queryKey: ['availability'] })
+    }
+  }, [settled, queryClient])
 
   if (isPending) {
     return (
@@ -190,6 +251,7 @@ export function BookingPage() {
 
       <div className={styles.layout}>
         <div className={styles.mainColumn}>
+          <PaymentBanner booking={booking} payment={payment.data} />
           <StatusBanner booking={booking} />
 
           <section className={styles.ticketHead} aria-label="PNR">
@@ -229,7 +291,7 @@ export function BookingPage() {
 
         <aside className={styles.sideColumn}>
           {pending ? (
-            <PaymentPanel booking={booking} />
+            <PaymentPanel booking={booking} payment={payment.data} />
           ) : (
             <section className={`${styles.panel} ${styles.sticky}`} aria-labelledby="fare-heading">
               <h2 id="fare-heading" className={styles.panelTitle}>

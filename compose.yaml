@@ -9,6 +9,7 @@ x-dotnet-env: &dotnet-env
   ASPNETCORE_ENVIRONMENT: Development
   OTEL_EXPORTER_OTLP_ENDPOINT: http://dashboard:18889
   OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+  ConnectionStrings__RabbitMq: amqp://railbook:${RABBITMQ_PASSWORD:-railbook_local}@rabbitmq:5672
 
 services:
   postgres:
@@ -126,12 +127,51 @@ services:
     environment:
       <<: *dotnet-env
       ConnectionStrings__Postgres: Host=postgres;Database=railbook;Username=booking_svc;Password=booking_local_pw;Maximum Pool Size=50
-      # Local stand-in for payment until the payment service lands (phase 3).
-      Booking__AllowDirectConfirm: "true"
     depends_on:
       booking-migrate: { condition: service_completed_successfully }
       catalog: { condition: service_started }
       identity: { condition: service_started }
+      rabbitmq: { condition: service_healthy }
+
+  # ---- payment (with the in-process mock provider) --------------------------
+  payment-migrate:
+    build: { context: ., dockerfile: src/Payment/Dockerfile }
+    image: railbook/payment:local
+    command: ["migrate"]
+    environment:
+      <<: *dotnet-env
+      ConnectionStrings__Postgres: Host=postgres;Database=railbook;Username=payment_svc;Password=payment_local_pw
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+
+  payment:
+    image: railbook/payment:local
+    environment:
+      <<: *dotnet-env
+      ConnectionStrings__Postgres: Host=postgres;Database=railbook;Username=payment_svc;Password=payment_local_pw
+      # Local-only value; real deployments read it from the secret store.
+      PaymentGateway__WebhookSecret: ${PAYMENT_WEBHOOK_SECRET:-local-webhook-secret}
+      # The provider calls back through the public gateway, as a real one would.
+      PaymentGateway__WebhookUrl: http://gateway:8080/api/payments/webhook
+    depends_on:
+      payment-migrate: { condition: service_completed_successfully }
+      booking: { condition: service_started }
+      rabbitmq: { condition: service_healthy }
+
+  # ---- notification (tickets and refund emails -> Mailpit) ------------------
+  notification:
+    build: { context: ., dockerfile: src/Notification/Dockerfile }
+    image: railbook/notification:local
+    environment:
+      <<: *dotnet-env
+      ConnectionStrings__Valkey: valkey:6379,abortConnect=false
+      Email__Host: mailpit
+      Email__Port: "1025"
+    depends_on:
+      rabbitmq: { condition: service_healthy }
+      valkey: { condition: service_healthy }
+      mailpit: { condition: service_started }
 
   # ---- gateway (only public entry point for the API) ------------------------
   gateway:
@@ -144,6 +184,7 @@ services:
       identity: { condition: service_started }
       catalog: { condition: service_started }
       booking: { condition: service_started }
+      payment: { condition: service_started }
 
   # ---- web (React SPA + /api proxy) -----------------------------------------
   web:

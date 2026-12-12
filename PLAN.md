@@ -120,6 +120,13 @@ Proven by `ConcurrencyTests`: 500 parallel requests for 72 berths sell exactly 7
 ### 3.4 Payment consistency
 `PENDING_PAYMENT → CONFIRMED | FAILED | EXPIRED`. Payment success webhook is idempotent (keyed on gateway `txn_id`). If payment succeeds *after* the hold expired → automatic refund event, never a ghost ticket.
 
+How it is built (phase 3):
+- **Provider boundary.** `payment` talks to a provider only through `IPaymentGateway` plus signed webhooks. Locally that provider is an in-process mock ("RailPay") with its own orders table and a hosted checkout page at `/pay/{orderId}`; it reports outcomes only by webhook, so swapping in Razorpay/Stripe changes one adapter. Webhooks carry `X-RailPay-Signature: t=…,v1=HMAC-SHA256(secret, "t.body")`; the raw body is verified (constant-time, 5-minute tolerance) before it is parsed.
+- **No lost or phantom events.** Every service publishes through the MassTransit EF Core **transactional outbox**: the event row commits in the same Postgres transaction as the state change, and a relay delivers it to RabbitMQ. Consumers run behind an **inbox** (dedupe by message id) plus conditional updates, so redelivery is harmless.
+- **Flow.** webhook `payment.captured` → `payments.status CREATED→SUCCEEDED` + `PaymentSucceeded` → booking confirms with one conditional update (`PENDING_PAYMENT`, hold not expired, amount = fare) + `BookingConfirmed` → notification emails the ticket. If the update matches nothing, booking publishes `BookingPaymentRejected` → payment locks the row (`FOR UPDATE`), refunds once, publishes `PaymentRefunded` → refund email.
+- **Notification** has no database: it remembers sent emails in Valkey (`notification:sent:{key}`, 7 days). It checks before sending and records after, so a crash between the two can send a duplicate but never drops an email.
+- MassTransit stays on **v8** (Apache-2.0); v9 is commercially licensed, so Dependabot ignores its major updates.
+
 ---
 
 ## 4. Data model (PostgreSQL 17)
@@ -301,7 +308,7 @@ Each phase ends with something runnable and committed.
 | **0. Foundation** ✅ | Solution skeleton, BuildingBlocks, Docker Compose infra, CI build+test | `docker compose up` brings up pg/redis/rabbit; `ci.yml`, `quality.yml`, `security.yml` green on PRs; Dependabot + branch protection on |
 | **1. Identity + Catalog** ✅ | Auth, stations/trains/routes, search API, seed data | Search Pune→Delhi returns trains via gateway |
 | **2. Booking core** ✅ | Seat inventory, segment masks, holds, PNR, booking API | Concurrency test: 500 parallel bookings on 72 seats → exactly 72 confirmed, 0 duplicates |
-| **3. Payment + Notification** | Mock gateway, webhooks, outbox → RabbitMQ → email | Book → pay → email in MailHog; late payment auto-refunds |
+| **3. Payment + Notification** ✅ | Mock gateway, webhooks, outbox → RabbitMQ → email | Book → pay → email in Mailpit; late payment auto-refunds |
 | **4. Cancel / Waitlist / RAC** | Cancellation, refund rules, WL promotion, hold-expiry worker | Cancelling a confirmed seat promotes WL1 |
 | **5. Frontend** | Design system + all screens | Full journey in browser, no console errors, AA contrast |
 | **6. Waiting room + rate limits** | Queue service, gateway admission, UI queue screen | k6: 50k virtual users at 10:00, no 5xx, fair FIFO admission |

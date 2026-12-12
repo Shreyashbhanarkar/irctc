@@ -2,7 +2,7 @@
 
 Railway reservation system (IRCTC-style) on .NET 10, PostgreSQL, Valkey and RabbitMQ with a React frontend, running on Docker → Kubernetes → AWS EKS.
 
-The timetable is sample data: real station codes, approximate times and fares. Payment is simulated locally ("Pay" confirms the held booking) until the payment service lands in phase 3.
+The timetable is sample data: real station codes, approximate times and fares. Payments go through a built-in mock provider ("RailPay", test mode): you pick success or a declined payment on its checkout page, and it reports back by signed webhook exactly as a real provider would. Tickets and refund notices arrive in Mailpit.
 
 - Architecture and phases: [PLAN.md](PLAN.md)
 - CI/CD: [docs/ci-cd.md](docs/ci-cd.md)
@@ -54,7 +54,10 @@ src/BuildingBlocks   shared: telemetry, health, errors, EF Core setup, JWT auth,
 src/Gateway          YARP gateway: routing, token validation, per-user/IP rate limiting
 src/Identity         register, login, rotating refresh tokens, JWKS
 src/Catalog          stations, trains, timetable search, fares
-src/Booking          seat inventory (segment-aware), holds, PNR, availability
+src/Booking          seat inventory (segment-aware), holds, PNR, availability, payment confirmation
+src/Payment          payments, mock provider + hosted checkout, signed webhooks, refunds
+src/Notification     ticket and refund emails (RabbitMQ consumer, SMTP)
+src/Messaging        event contracts + MassTransit/RabbitMQ setup with the EF Core outbox/inbox
 web/                 React (JavaScript) + Vite frontend, served by nginx
 tests/               xUnit v3 tests; integration tests use Testcontainers Postgres
 deploy/docker        local container config

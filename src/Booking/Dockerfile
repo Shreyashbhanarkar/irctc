@@ -7,11 +7,13 @@ WORKDIR /src
 # Restore in its own layer so it is cached until a project file changes.
 COPY global.json Directory.Build.props Directory.Packages.props .editorconfig ./
 COPY src/BuildingBlocks/RailBook.BuildingBlocks.csproj src/BuildingBlocks/
+COPY src/Messaging/RailBook.Messaging.csproj src/Messaging/
 COPY src/Booking/RailBook.Booking.csproj src/Booking/
 RUN --mount=type=cache,id=nuget,target=/root/.nuget/packages,sharing=locked \
     dotnet restore src/Booking/RailBook.Booking.csproj
 
 COPY src/BuildingBlocks/ src/BuildingBlocks/
+COPY src/Messaging/ src/Messaging/
 COPY src/Booking/ src/Booking/
 RUN --mount=type=cache,id=nuget,target=/root/.nuget/packages,sharing=locked \
     dotnet publish src/Booking/RailBook.Booking.csproj -c Release -o /app --no-restore /p:UseAppHost=false

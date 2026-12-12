@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Mvc;
 using RailBook.Booking.Bookings;
@@ -10,7 +11,7 @@ public static partial class BookingEndpoints
 {
     public const string IdempotencyHeader = "Idempotency-Key";
 
-    public static IEndpointRouteBuilder MapBookingEndpoints(this IEndpointRouteBuilder app, BookingOptions options)
+    public static IEndpointRouteBuilder MapBookingEndpoints(this IEndpointRouteBuilder app)
     {
         app.MapGet("/api/availability", Availability).WithTags("Availability");
         app.MapGet("/api/pnr/{pnr}", PnrStatus).WithTags("PNR");
@@ -21,11 +22,8 @@ public static partial class BookingEndpoints
         bookings.MapGet("/{pnr}", Get);
         bookings.MapPost("/{pnr}/release", Release);
 
-        if (options.AllowDirectConfirm)
-        {
-            // Payment stand-in for local development until the payment service exists.
-            bookings.MapPost("/{pnr}/confirm", Confirm);
-        }
+        // Service-to-service only: the gateway has no route for /internal.
+        app.MapGet("/internal/bookings/{pnr}", Internal).ExcludeFromDescription();
 
         return app;
     }
@@ -60,7 +58,11 @@ public static partial class BookingEndpoints
                 $"Send an {IdempotencyHeader} header (8 to 64 letters, digits or dashes) so retries cannot book twice.");
         }
 
-        var result = await bookings.CreateAsync(http.User.UserId(), key, request, ct);
+        var customer = new Customer(
+            http.User.UserId(),
+            http.User.FindFirstValue(RailBookClaims.Name) ?? "",
+            http.User.FindFirstValue(RailBookClaims.Email) ?? "");
+        var result = await bookings.CreateAsync(customer, key, request, ct);
         var body = BookingResponse.Of(result.Booking);
         if (result.Replayed)
         {
@@ -76,8 +78,12 @@ public static partial class BookingEndpoints
     private static async Task<IResult> Get(string pnr, BookingService bookings, HttpContext http, CancellationToken ct) =>
         Results.Ok(BookingResponse.Of(await bookings.GetAsync(CheckPnr(pnr), http.User.UserId(), ct)));
 
-    private static async Task<IResult> Confirm(string pnr, BookingService bookings, HttpContext http, CancellationToken ct) =>
-        Results.Ok(BookingResponse.Of(await bookings.ConfirmAsync(CheckPnr(pnr), http.User.UserId(), ct)));
+    /// <summary>What the payment service needs before it takes money for a booking.</summary>
+    private static async Task<IResult> Internal(string pnr, BookingService bookings, CancellationToken ct)
+    {
+        var b = await bookings.GetAsync(CheckPnr(pnr), null, ct);
+        return Results.Ok(new { b.Id, b.Pnr, b.UserId, b.Status, b.TotalFare, b.HoldExpiresAt, b.ContactName, b.ContactEmail });
+    }
 
     private static async Task<IResult> Release(string pnr, BookingService bookings, HttpContext http, CancellationToken ct) =>
         Results.Ok(BookingResponse.Of(await bookings.ReleaseAsync(CheckPnr(pnr), http.User.UserId(), ct)));
