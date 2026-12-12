@@ -4,6 +4,7 @@ import { api } from '../lib/api.js'
 import { formatDistance, formatDuration, formatFare, formatShortDate, formatTime } from '../lib/format.js'
 import { Alert } from '../components/Alert.jsx'
 import { Skeleton } from '../components/Skeleton.jsx'
+import { Availability } from './Availability.jsx'
 import styles from './TrainCard.module.css'
 
 const WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
@@ -86,7 +87,9 @@ function RouteTable({ number, from, to }) {
 
 export function TrainCard({ train, highlightClass }) {
   const [showRoute, setShowRoute] = useState(false)
+  const [selectedClass, setSelectedClass] = useState(null)
   const routeId = `route-${train.number}`
+  const availabilityId = `availability-${train.number}`
 
   return (
     <article className={styles.card} aria-labelledby={`train-${train.number}`}>
@@ -123,15 +126,38 @@ export function TrainCard({ train, highlightClass }) {
         </div>
       </div>
 
-      <ul className={styles.classes} aria-label="Classes and fares">
-        {train.classes.map((c) => (
-          <li key={c.code} className={`${styles.classTile} ${highlightClass === c.code ? styles.classTileActive : ''}`}>
-            <span className={styles.classCode}>{c.code}</span>
-            <span className={styles.className}>{c.name}</span>
-            <span className={`${styles.fare} num`}>{formatFare(c.fare)}</span>
-          </li>
-        ))}
+      <ul className={styles.classes} aria-label="Classes and fares. Choose one to check availability.">
+        {train.classes.map((c) => {
+          const selected = selectedClass === c.code
+          return (
+            <li key={c.code}>
+              <button
+                type="button"
+                className={`${styles.classTile} ${selected || (!selectedClass && highlightClass === c.code) ? styles.classTileActive : ''}`}
+                aria-pressed={selected}
+                aria-controls={availabilityId}
+                onClick={() => setSelectedClass(selected ? null : c.code)}
+              >
+                <span className={styles.classCode}>{c.code}</span>
+                <span className={styles.className}>{c.name}</span>
+                <span className={`${styles.fare} num`}>{formatFare(c.fare)}</span>
+              </button>
+            </li>
+          )
+        })}
       </ul>
+
+      <div id={availabilityId}>
+        {selectedClass && (
+          <Availability
+            train={train.number}
+            date={train.departure.slice(0, 10)}
+            from={train.from.code}
+            to={train.to.code}
+            travelClass={selectedClass}
+          />
+        )}
+      </div>
 
       <footer className={styles.footer}>
         <button type="button" className={styles.linkButton} aria-expanded={showRoute} aria-controls={routeId} onClick={() => setShowRoute((v) => !v)}>

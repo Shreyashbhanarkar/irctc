@@ -83,20 +83,25 @@ I deliberately **merged** some boxes from the handbook. "Seat Inventory" and "Bo
 ## 3. The hard parts — how they're solved
 
 ### 3.1 No double booking (correctness)
-Two layers, Postgres is the source of truth:
+Postgres is the only source of truth for seats. Each booking claims its seats inside one transaction:
 
-1. **Redis hold (fast fail):** `SET hold:{train}:{date}:{coach}:{seat}:{segmentMask} {bookingId} NX EX 600`. Losers get an instant "seat just taken, here's the next one" without touching Postgres.
-2. **Postgres (authoritative):** inside one transaction
+1. **Fast pass:**
    ```sql
-   SELECT ... FROM seat_inventory
+   SELECT coach, seat_no, berth FROM seat_inventory
    WHERE journey_id = $1 AND class = $2 AND quota = $3
      AND (booked_mask & $segmentMask) = 0
-   ORDER BY coach_no, seat_no
-   FOR UPDATE SKIP LOCKED
-   LIMIT $passengerCount;
-   UPDATE seat_inventory SET booked_mask = booked_mask | $segmentMask ...
+   ORDER BY coach = ANY($groupCoaches) DESC, (berth = $preference) DESC, coach_order, seat_no
+   LIMIT $count
+   FOR UPDATE SKIP LOCKED;
+   UPDATE seat_inventory SET booked_mask = booked_mask | $segmentMask ...;
    ```
-   `SKIP LOCKED` means concurrent bookers grab *different* seats instead of queuing on the same row — this is what makes Tatkal throughput possible.
+   `SKIP LOCKED` means concurrent bookers grab *different* seats instead of queuing on the same row. This is what makes Tatkal throughput possible.
+2. **Waiting pass (only on a shortfall):** a skipped row may be locked by someone booking a *different, non-overlapping* leg. So before answering "not available", a fresh transaction runs the same query without `SKIP LOCKED`. It waits for those locks, and Postgres re-checks each row against its committed mask. Deadlocks between waiting claims are retried.
+3. The booking row is inserted in the same transaction, with a unique `(user_id, idempotency_key)` index, so a retried request returns the original booking instead of booking twice.
+
+Proven by `ConcurrencyTests`: 500 parallel requests for 72 berths sell exactly 72 with 0 duplicates. Disjoint legs fill the coach once per leg (144 tickets on 72 berths). Overlapping legs never exceed 72.
+
+*Dropped from the original design:* a Redis `SET NX` per-seat hold in front of Postgres. Keys cannot express overlapping segments (A→C and B→D share no key but do conflict). It would also be a second source of truth to keep in sync. Valkey stays for the waiting room and caching.
 
 **Segment-aware inventory:** each seat row per journey stores a `bigint booked_mask` where bit *i* = segment between stop *i* and *i+1*. Booking Pune→Nagpur sets only those bits. Availability = popcount over the mask — cheap and index-friendly.
 
@@ -108,7 +113,8 @@ Two layers, Postgres is the source of truth:
 - Bots: per-account + per-IP rate limits at gateway, one active queue token per account, token bound to session.
 
 ### 3.3 Hold expiry & waitlist
-- Hold has TTL in Redis **and** `expires_at` in Postgres. `hold-expiry` worker sweeps `WHERE status='HELD' AND expires_at < now() FOR UPDATE SKIP LOCKED` and frees bits.
+- Hold is `hold_expires_at` on the booking row (10 min). A sweeper on every booking replica locks `status='PENDING_PAYMENT' AND hold_expires_at <= now` rows with `FOR UPDATE SKIP LOCKED` and frees their bits (phase 2). It moves to the `booking-worker` in phase 4.
+- Confirm and expiry are conditional updates on the same row (`WHERE status='PENDING_PAYMENT' AND hold_expires_at > now`), so a late payment can never resurrect an expired hold.
 - On cancellation/expiry → event `SeatReleased` → booking service promotes the first WL booking for that journey/class/quota in the same transaction.
 
 ### 3.4 Payment consistency
@@ -294,7 +300,7 @@ Each phase ends with something runnable and committed.
 |---|---|---|
 | **0. Foundation** ✅ | Solution skeleton, BuildingBlocks, Docker Compose infra, CI build+test | `docker compose up` brings up pg/redis/rabbit; `ci.yml`, `quality.yml`, `security.yml` green on PRs; Dependabot + branch protection on |
 | **1. Identity + Catalog** ✅ | Auth, stations/trains/routes, search API, seed data | Search Pune→Delhi returns trains via gateway |
-| **2. Booking core** | Seat inventory, segment masks, holds, PNR, booking API | Concurrency test: 500 parallel bookings on 72 seats → exactly 72 confirmed, 0 duplicates |
+| **2. Booking core** ✅ | Seat inventory, segment masks, holds, PNR, booking API | Concurrency test: 500 parallel bookings on 72 seats → exactly 72 confirmed, 0 duplicates |
 | **3. Payment + Notification** | Mock gateway, webhooks, outbox → RabbitMQ → email | Book → pay → email in MailHog; late payment auto-refunds |
 | **4. Cancel / Waitlist / RAC** | Cancellation, refund rules, WL promotion, hold-expiry worker | Cancelling a confirmed seat promotes WL1 |
 | **5. Frontend** | Design system + all screens | Full journey in browser, no console errors, AA contrast |

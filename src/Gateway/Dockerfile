@@ -5,7 +5,7 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 
 # Restore in its own layer so it is cached until a project file changes.
-COPY global.json Directory.Build.props Directory.Packages.props ./
+COPY global.json Directory.Build.props Directory.Packages.props .editorconfig ./
 COPY src/BuildingBlocks/RailBook.BuildingBlocks.csproj src/BuildingBlocks/
 COPY src/Gateway/RailBook.Gateway.csproj src/Gateway/
 RUN --mount=type=cache,id=nuget,target=/root/.nuget/packages,sharing=locked \

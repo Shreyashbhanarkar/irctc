@@ -66,12 +66,15 @@ public sealed class GatewayTests(WebApplicationFactory<Program> factory) : IClas
         Assert.True(rejected.Headers.Contains("Retry-After"));
     }
 
-    [Fact]
-    public async Task Protected_route_rejects_anonymous_callers_at_the_gateway()
+    [Theory]
+    [InlineData("/api/me")]
+    [InlineData("/api/bookings")]
+    [InlineData("/api/bookings/1234567890")]
+    public async Task Protected_route_rejects_anonymous_callers_at_the_gateway(string path)
     {
         using var client = factory.CreateClient();
 
-        var response = await client.GetAsync(new Uri("/api/me", UriKind.Relative), TestContext.Current.CancellationToken);
+        var response = await client.GetAsync(new Uri(path, UriKind.Relative), TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }

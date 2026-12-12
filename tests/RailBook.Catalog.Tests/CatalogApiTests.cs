@@ -150,4 +150,51 @@ public sealed class CatalogApiTests(CatalogApiFactory factory) : IClassFixture<C
         Assert.Equal("MMCT", stops[0].GetProperty("station").GetProperty("code").GetString());
         Assert.Equal(2, stops[^1].GetProperty("day").GetInt32());
     }
+
+    [Fact]
+    public async Task Quote_resolves_run_date_segments_and_fare_for_a_leg()
+    {
+        using var client = factory.CreateClient();
+        var date = Next(DayOfWeek.Wednesday);
+
+        var quote = await client.GetFromJsonAsync<JsonElement>(
+            $"/internal/journeys/quote?train=12952&from=KOTA&to=MMCT&date={date}&class=3A", Ct);
+
+        Assert.Equal(6, quote.GetProperty("segments").GetInt32());
+        Assert.Equal(1, quote.GetProperty("fromIndex").GetInt32());
+        Assert.Equal(6, quote.GetProperty("toIndex").GetInt32());
+        Assert.True(quote.GetProperty("fare").GetDecimal() > 0);
+        Assert.Contains("3A", quote.GetProperty("classes").EnumerateArray().Select(c => c.GetString()));
+    }
+
+    [Fact]
+    public async Task Quote_uses_origin_date_as_run_date_for_next_day_boardings()
+    {
+        using var client = factory.CreateClient();
+        var train = await client.GetFromJsonAsync<JsonElement>("/api/trains/12952", Ct);
+        var nextDayStop = train.GetProperty("stops").EnumerateArray()
+            .First(s => s.GetProperty("day").GetInt32() == 2 && s.GetProperty("departure").ValueKind == JsonValueKind.String);
+        var code = nextDayStop.GetProperty("station").GetProperty("code").GetString();
+        var boarding = DateOnly.Parse(Next(DayOfWeek.Wednesday), CultureInfo.InvariantCulture);
+
+        var quote = await client.GetFromJsonAsync<JsonElement>(
+            $"/internal/journeys/quote?train=12952&from={code}&to=MMCT&date={boarding:yyyy-MM-dd}&class=3A", Ct);
+
+        Assert.Equal(boarding.AddDays(-1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), quote.GetProperty("runDate").GetString());
+    }
+
+    [Theory]
+    [InlineData("12952", "MMCT", "NDLS", "3A", "not_on_route")]
+    [InlineData("12952", "NDLS", "MMCT", "SL", "class_not_offered")]
+    [InlineData("99999", "NDLS", "MMCT", "3A", "train_not_found")]
+    public async Task Quote_rejects_impossible_journeys(string train, string from, string to, string travelClass, string code)
+    {
+        using var client = factory.CreateClient();
+
+        var response = await client.GetAsync(
+            new Uri($"/internal/journeys/quote?train={train}&from={from}&to={to}&date={Next(DayOfWeek.Monday)}&class={travelClass}", UriKind.Relative), Ct);
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
+
+        Assert.Equal(code, problem.GetProperty("code").GetString());
+    }
 }

@@ -109,6 +109,30 @@ services:
     depends_on:
       catalog-migrate: { condition: service_completed_successfully }
 
+  # ---- booking --------------------------------------------------------------
+  booking-migrate:
+    build: { context: ., dockerfile: src/Booking/Dockerfile }
+    image: railbook/booking:local
+    command: ["migrate"]
+    environment:
+      <<: *dotnet-env
+      ConnectionStrings__Postgres: Host=postgres;Database=railbook;Username=booking_svc;Password=booking_local_pw
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+
+  booking:
+    image: railbook/booking:local
+    environment:
+      <<: *dotnet-env
+      ConnectionStrings__Postgres: Host=postgres;Database=railbook;Username=booking_svc;Password=booking_local_pw;Maximum Pool Size=50
+      # Local stand-in for payment until the payment service lands (phase 3).
+      Booking__AllowDirectConfirm: "true"
+    depends_on:
+      booking-migrate: { condition: service_completed_successfully }
+      catalog: { condition: service_started }
+      identity: { condition: service_started }
+
   # ---- gateway (only public entry point for the API) ------------------------
   gateway:
     build: { context: ., dockerfile: src/Gateway/Dockerfile }
@@ -119,6 +143,7 @@ services:
     depends_on:
       identity: { condition: service_started }
       catalog: { condition: service_started }
+      booking: { condition: service_started }
 
   # ---- web (React SPA + /api proxy) -----------------------------------------
   web:

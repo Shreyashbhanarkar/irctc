@@ -34,3 +34,15 @@
 .title + .text {
   margin-top: 2px;
 }
+
+.success {
+  background: var(--green-50);
+  border-color: #bfe0cb;
+  border-left-color: var(--green-700);
+}
+
+.warning {
+  background: var(--amber-50);
+  border-color: #f1dcae;
+  border-left-color: var(--amber-700);
+}

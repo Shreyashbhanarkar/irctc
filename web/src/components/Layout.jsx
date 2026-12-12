@@ -56,6 +56,7 @@ function AccountArea() {
 }
 
 export function Layout() {
+  const { status } = useAuth()
   return (
     <div className={styles.shell}>
       <a href="#main" className={styles.skip}>
@@ -67,6 +68,14 @@ export function Layout() {
           <nav aria-label="Primary" className={styles.nav}>
             <NavLink to="/" end className={styles.navLink}>
               Book tickets
+            </NavLink>
+            {status === 'authenticated' && (
+              <NavLink to="/bookings" className={styles.navLink}>
+                My bookings
+              </NavLink>
+            )}
+            <NavLink to="/pnr" className={styles.navLink}>
+              PNR status
             </NavLink>
           </nav>
           <AccountArea />
