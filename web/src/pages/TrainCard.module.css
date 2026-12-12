@@ -68,7 +68,8 @@
 
 .dayOff {
   background: var(--gray-100);
-  color: var(--gray-400);
+  color: var(--gray-500);
+  text-decoration: line-through;
 }
 
 .journey {

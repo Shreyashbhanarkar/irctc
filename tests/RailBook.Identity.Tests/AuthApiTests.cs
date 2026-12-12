@@ -134,6 +134,15 @@ public sealed class AuthApiTests(IdentityApiFactory factory) : IClassFixture<Ide
     }
 
     [Fact]
+    public async Task Refresh_without_cookie_is_an_anonymous_session()
+    {
+        using var client = Client();
+        using var response = await client.PostAsync(new Uri("/api/auth/refresh", UriKind.Relative), null, Ct);
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+    }
+
+    [Fact]
     public async Task Logout_revokes_refresh_token()
     {
         using var client = Client();

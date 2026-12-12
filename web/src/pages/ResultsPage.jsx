@@ -10,6 +10,7 @@ import { SelectInput } from '../components/Field.jsx'
 import { SearchForm } from '../components/SearchForm.jsx'
 import { TrainCard, TrainCardSkeleton } from './TrainCard.jsx'
 import styles from './ResultsPage.module.css'
+import { usePageTitle } from '../components/usePageTitle.js'
 
 const EMPTY_FILTERS = { classes: new Set(), windows: new Set(), types: new Set() }
 
@@ -71,6 +72,7 @@ export function ResultsPage() {
   const to = params.get('to')
   const date = params.get('date')
   const travelClass = params.get('class') ?? ''
+  usePageTitle(from && to ? `Trains ${from} to ${to}` : 'Search results')
 
   const [editing, setEditing] = useState(false)
   const [filters, setFilters] = useState(EMPTY_FILTERS)

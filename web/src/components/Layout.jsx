@@ -1,4 +1,5 @@
-import { Link, NavLink, Outlet, useNavigate } from 'react-router'
+import { useEffect, useRef } from 'react'
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { useAuth } from '../lib/auth.jsx'
 import styles from './Layout.module.css'
 
@@ -32,9 +33,10 @@ function AccountArea() {
         <button
           type="button"
           className={styles.navButton}
-          onClick={async () => {
-            await logout()
+          onClick={() => {
+            // Leave protected pages first, or RequireAuth would bounce to sign-in.
             navigate('/')
+            logout()
           }}
         >
           Sign out
@@ -55,8 +57,24 @@ function AccountArea() {
   )
 }
 
+/** After client-side navigation, move focus to the new page so screen readers announce it. */
+function useFocusOnNavigate(ref) {
+  const { pathname } = useLocation()
+  const first = useRef(true)
+  useEffect(() => {
+    if (first.current) {
+      first.current = false
+      return
+    }
+    ref.current?.focus({ preventScroll: true })
+    window.scrollTo(0, 0)
+  }, [pathname, ref])
+}
+
 export function Layout() {
   const { status } = useAuth()
+  const main = useRef(null)
+  useFocusOnNavigate(main)
   return (
     <div className={styles.shell}>
       <a href="#main" className={styles.skip}>
@@ -82,7 +100,7 @@ export function Layout() {
         </div>
       </header>
 
-      <main id="main" className={styles.main}>
+      <main id="main" ref={main} tabIndex={-1} className={styles.main}>
         <Outlet />
       </main>
 

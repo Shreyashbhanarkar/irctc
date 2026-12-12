@@ -140,7 +140,8 @@ public static class AuthEndpoints
     {
         if (!http.Request.Cookies.TryGetValue(RefreshCookie, out var raw) || string.IsNullOrEmpty(raw))
         {
-            throw AppException.Unauthorized("no_session", "Not signed in.");
+            // No cookie is the normal anonymous visit, not an error: the SPA asks on every page load.
+            return Results.NoContent();
         }
 
         var (issued, user, failure) = await tokens.RotateAsync(raw, ct);
