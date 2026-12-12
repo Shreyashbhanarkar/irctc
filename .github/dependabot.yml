@@ -12,6 +12,10 @@ updates:
     directory: /
     schedule: { interval: weekly, day: monday, time: "06:00", timezone: Asia/Kolkata }
     open-pull-requests-limit: 10
+    ignore:
+      # v9+ is commercially licensed; stay on the Apache-2.0 v8 line.
+      - dependency-name: "MassTransit*"
+        update-types: ["version-update:semver-major"]
     groups:
       microsoft:
         patterns: ["Microsoft.*", "System.*"]

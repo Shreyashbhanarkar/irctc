@@ -11,12 +11,6 @@ public sealed class BookingOptions
     public const string Section = "Booking";
     public int HoldMinutes { get; set; } = 10;
     public int SweepSeconds { get; set; } = 15;
-
-    /// <summary>
-    /// Lets a user confirm a held booking without paying. Stand-in for the
-    /// payment service (phase 3); never enable outside local development.
-    /// </summary>
-    public bool AllowDirectConfirm { get; set; }
 }
 
 public static class BookingRules

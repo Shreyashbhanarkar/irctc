@@ -10,10 +10,13 @@ import { BookingPage } from './pages/BookingPage.jsx'
 import { MyBookingsPage } from './pages/MyBookingsPage.jsx'
 import { PnrPage } from './pages/PnrPage.jsx'
 import { RequireAuth } from './components/RequireAuth.jsx'
+import { PayPage } from './pages/PayPage.jsx'
 
 export function App() {
   return (
     <Routes>
+      {/* The mock provider's hosted checkout: deliberately outside the RailBook layout. */}
+      <Route path="pay/:orderId" element={<PayPage />} />
       <Route element={<Layout />}>
         <Route index element={<SearchPage />} />
         <Route path="trains" element={<ResultsPage />} />

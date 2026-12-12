@@ -2,6 +2,8 @@ using System.Globalization;
 using System.Net.Http.Headers;
 using System.Security.Claims;
 using System.Security.Cryptography;
+using MassTransit;
+using MassTransit.Testing;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -57,7 +59,6 @@ public class BookingApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     {
         builder.UseSetting("ConnectionStrings:Postgres", ConnectionString);
         builder.UseSetting("Auth:Authority", "");
-        builder.UseSetting("Booking:AllowDirectConfirm", "true");
         builder.UseSetting("Booking:SweepSeconds", "3600");
         builder.UseSetting("Inventory:Coaches:SL", "1");
         builder.UseSetting("Inventory:Coaches:3A", "2");
@@ -70,6 +71,13 @@ public class BookingApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         {
             services.AddSingleton<TimeProvider>(Clock);
             services.AddSingleton<ITrainCatalog>(new FakeCatalog(Clock));
+            // RabbitMQ swapped for an in-memory bus; consumers and the outbox stay as configured.
+            services.AddMassTransitTestHarness();
+            services.Configure<TestHarnessOptions>(o =>
+            {
+                o.TestTimeout = TimeSpan.FromSeconds(30);
+                o.TestInactivityTimeout = TimeSpan.FromSeconds(5);
+            });
             services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme,
                 o => o.TokenValidationParameters.IssuerSigningKey = SigningKey);
         });
@@ -87,10 +95,29 @@ public class BookingApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     {
         Issuer = "railbook",
         Audience = "railbook-api",
-        Subject = new ClaimsIdentity([new Claim("sub", userId.ToString()), new Claim("name", "Test User")]),
+        Subject = new ClaimsIdentity([new Claim("sub", userId.ToString()), new Claim("name", "Test User"), new Claim("email", $"{userId:N}@example.com")]),
         Expires = DateTime.UtcNow.AddHours(1),
         SigningCredentials = new SigningCredentials(SigningKey, SecurityAlgorithms.RsaSha256),
     });
+
+    public ITestHarness Harness => Services.GetTestHarness();
+
+    private readonly SemaphoreSlim _eventsGate = new(1, 1);
+    private PublishedEvents? _events;
+
+    /// <summary>Events booking has published (subscribed on first use).</summary>
+    public async Task<PublishedEvents> EventsAsync()
+    {
+        await _eventsGate.WaitAsync();
+        try
+        {
+            return _events ??= await PublishedEvents.ConnectAsync(Harness.Bus);
+        }
+        finally
+        {
+            _eventsGate.Release();
+        }
+    }
 
     public override async ValueTask DisposeAsync()
     {

@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
 using RailBook.BuildingBlocks.Persistence;
+using RailBook.Messaging;
 
 namespace RailBook.Booking.Data;
 
@@ -36,6 +37,11 @@ public sealed class Reservation
     public Guid Id { get; init; } = Guid.CreateVersion7();
     public required string Pnr { get; init; }
     public Guid UserId { get; init; }
+
+    /// <summary>Who gets the e-ticket; copied from the account at booking time.</summary>
+    public string ContactName { get; init; } = "";
+
+    public string ContactEmail { get; init; } = "";
     public required string IdempotencyKey { get; init; }
     public required string RequestHash { get; init; }
 
@@ -65,6 +71,9 @@ public sealed class Reservation
     public DateTimeOffset CreatedAt { get; init; }
     public DateTimeOffset HoldExpiresAt { get; init; }
     public DateTimeOffset? ConfirmedAt { get; set; }
+
+    /// <summary>The payment that confirmed this booking.</summary>
+    public Guid? PaymentId { get; set; }
     public DateTimeOffset? ClosedAt { get; set; }
 
     public List<Passenger> Passengers { get; init; } = [];
@@ -112,6 +121,7 @@ public sealed class BookingDb(DbContextOptions<BookingDb> options) : DbContext(o
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.HasDefaultSchema(Schema);
+        modelBuilder.AddMessagingTables();
 
         modelBuilder.Entity<Journey>(e =>
         {
@@ -148,6 +158,8 @@ public sealed class BookingDb(DbContextOptions<BookingDb> options) : DbContext(o
             e.Property(x => x.Departure).HasColumnType("timestamp without time zone");
             e.Property(x => x.Arrival).HasColumnType("timestamp without time zone");
             e.Property(x => x.TrainName).HasMaxLength(100);
+            e.Property(x => x.ContactName).HasMaxLength(100);
+            e.Property(x => x.ContactEmail).HasMaxLength(254);
             e.Property(x => x.FromCode).HasMaxLength(6);
             e.Property(x => x.ToCode).HasMaxLength(6);
             e.Property(x => x.FromName).HasMaxLength(100);

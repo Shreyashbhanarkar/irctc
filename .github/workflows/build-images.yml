@@ -70,7 +70,7 @@ jobs:
         run: |
           set -euo pipefail
           tag="sha-${GITHUB_SHA::7}"
-          shared='^(src/BuildingBlocks/|Directory\..*\.props$|global\.json$|nuget\.config$)'
+          shared='^(src/BuildingBlocks/|src/Messaging/|Directory\..*\.props$|global\.json$|nuget\.config$)'
           mapfile -t ancestors < <(git rev-list --first-parent --max-count=200 "${GITHUB_SHA}^" 2>/dev/null || true)
 
           build='[]'; retag='[]'

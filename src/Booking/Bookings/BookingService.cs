@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using MassTransit;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Options;
@@ -9,15 +10,20 @@ using RailBook.Booking.Data;
 using RailBook.Booking.Endpoints;
 using RailBook.Booking.Inventory;
 using RailBook.BuildingBlocks.Errors;
+using RailBook.Messaging.Contracts;
 
 namespace RailBook.Booking.Bookings;
 
 public sealed record BookingResult(Reservation Booking, bool Replayed);
 
+/// <summary>The signed-in user making a booking, as identified by their access token.</summary>
+public sealed record Customer(Guid Id, string Name, string Email);
+
 public sealed partial class BookingService(
     BookingDb db,
     InventoryStore inventory,
     ITrainCatalog catalog,
+    IPublishEndpoint publish,
     IOptions<BookingOptions> options,
     TimeProvider clock,
     ILogger<BookingService> logger)
@@ -49,10 +55,10 @@ public sealed partial class BookingService(
             quote.Departure, quote.Arrival, quotas);
     }
 
-    public async Task<BookingResult> CreateAsync(Guid userId, string idempotencyKey, CreateBookingRequest request, CancellationToken ct)
+    public async Task<BookingResult> CreateAsync(Customer customer, string idempotencyKey, CreateBookingRequest request, CancellationToken ct)
     {
         var hash = Hash(request);
-        if (await FindByKeyAsync(userId, idempotencyKey, ct) is { } previous)
+        if (await FindByKeyAsync(customer.Id, idempotencyKey, ct) is { } previous)
         {
             return Replay(previous, hash);
         }
@@ -82,7 +88,7 @@ public sealed partial class BookingService(
                     throw NotAvailable(request, quote);
                 }
 
-                var booking = Build(userId, idempotencyKey, hash, request, quote, journeyId, mask, seats, now);
+                var booking = Build(customer, idempotencyKey, hash, request, quote, journeyId, mask, seats, now);
                 db.Bookings.Add(booking);
                 await db.SaveChangesAsync(ct);
                 await tx.CommitAsync(ct);
@@ -95,7 +101,7 @@ public sealed partial class BookingService(
                 db.ChangeTracker.Clear();
 
                 if (pg.ConstraintName?.Contains("idempotency", StringComparison.Ordinal) == true
-                    && await FindByKeyAsync(userId, idempotencyKey, ct) is { } winner)
+                    && await FindByKeyAsync(customer.Id, idempotencyKey, ct) is { } winner)
                 {
                     return Replay(winner, hash); // a concurrent retry of the same request won
                 }
@@ -178,30 +184,59 @@ public sealed partial class BookingService(
         return booking;
     }
 
-    /// <summary>Marks a held booking as paid. The conditional update makes it race-free against expiry.</summary>
-    public async Task<Reservation> ConfirmAsync(string pnr, Guid ownerId, CancellationToken ct)
+    /// <summary>
+    /// Applies a captured payment. Runs inside the message consumer's
+    /// transaction, so the status change and the event it publishes commit
+    /// together. The update is conditional (still held, hold not over, amount
+    /// matches); anything else is rejected and the payment refunded.
+    /// </summary>
+    public async Task ApplyPaymentAsync(PaymentSucceeded paid, CancellationToken ct)
     {
-        var booking = await GetAsync(pnr, ownerId, ct);
         var now = clock.GetUtcNow();
-
-        var updated = await db.Bookings
-            .Where(b => b.Id == booking.Id && b.Status == BookingStatus.PendingPayment && b.HoldExpiresAt > now)
+        var confirmed = await db.Bookings
+            .Where(b => b.Id == paid.BookingId && b.Status == BookingStatus.PendingPayment && b.HoldExpiresAt > now && b.TotalFare == paid.Amount)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(b => b.Status, BookingStatus.Confirmed)
-                .SetProperty(b => b.ConfirmedAt, now), ct);
+                .SetProperty(b => b.ConfirmedAt, now)
+                .SetProperty(b => b.PaymentId, paid.PaymentId), ct);
 
-        if (updated == 0)
+        var booking = await db.Bookings.AsNoTracking().Include(b => b.Passengers).FirstOrDefaultAsync(b => b.Id == paid.BookingId, ct);
+        if (booking is null)
         {
-            throw booking.Status switch
-            {
-                BookingStatus.Confirmed => AppException.Conflict("already_confirmed", "This booking is already confirmed."),
-                BookingStatus.PendingPayment => AppException.Conflict("hold_expired", "The 10-minute hold on these seats has ended. Please book again."),
-                _ => AppException.Conflict("not_pending", "This booking can no longer be paid for."),
-            };
+            await publish.Publish(new BookingPaymentRejected(paid.PaymentId, paid.BookingId, paid.Pnr, "No such booking."), ct);
+            return;
         }
 
-        return await GetAsync(pnr, ownerId, ct);
+        if (confirmed == 1)
+        {
+            await publish.Publish(Ticket(booking), ct);
+            LogConfirmed(logger, booking.Pnr);
+            return;
+        }
+
+        if (booking.Status == BookingStatus.Confirmed && booking.PaymentId == paid.PaymentId)
+        {
+            return; // the same payment, delivered again
+        }
+
+        var reason = booking.Status switch
+        {
+            BookingStatus.Confirmed => "This booking had already been paid for.",
+            BookingStatus.Released => "The booking was cancelled before the payment arrived.",
+            _ when booking.TotalFare != paid.Amount => "The amount paid did not match the fare.",
+            _ => "The payment arrived after the 10-minute hold on the seats had ended.",
+        };
+        await publish.Publish(new BookingPaymentRejected(paid.PaymentId, booking.Id, booking.Pnr, reason), ct);
+        LogRejected(logger, booking.Pnr, reason);
     }
+
+    private static BookingConfirmed Ticket(Reservation b) => new(
+        b.Id, b.Pnr, b.PaymentId ?? Guid.Empty, b.ContactName, b.ContactEmail,
+        b.TrainNumber, b.TrainName, b.FromCode, b.FromName, b.ToCode, b.ToName,
+        b.Departure, b.Arrival, b.TravelClass, b.Quota, b.TotalFare,
+        b.Passengers.OrderBy(p => p.Index)
+            .Select(p => new TicketPassenger(p.Index, p.Name, p.Age, p.Gender, PassengerStatus.Confirmed, p.Coach, p.SeatNo, p.Berth))
+            .ToList());
 
     /// <summary>Gives up a held (unpaid) booking and frees its seats at once.</summary>
     public async Task<Reservation> ReleaseAsync(string pnr, Guid ownerId, CancellationToken ct)
@@ -269,14 +304,16 @@ public sealed partial class BookingService(
                 "This Idempotency-Key was already used for a different booking request.");
 
     private Reservation Build(
-        Guid userId, string key, string hash, CreateBookingRequest request, JourneyQuote quote,
+        Customer customer, string key, string hash, CreateBookingRequest request, JourneyQuote quote,
         Guid journeyId, long mask, IReadOnlyList<AllocatedSeat> seats, DateTimeOffset now)
     {
         var tatkal = request.Quota == Quotas.Tatkal ? BookingRules.TatkalCharge(quote.TravelClass, quote.Fare) : 0;
         var booking = new Reservation
         {
             Pnr = Pnr.Next(),
-            UserId = userId,
+            UserId = customer.Id,
+            ContactName = customer.Name,
+            ContactEmail = customer.Email,
             IdempotencyKey = key,
             RequestHash = hash,
             JourneyId = journeyId,
@@ -367,6 +404,19 @@ public sealed partial class BookingService(
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical.ToString())));
     }
 
+    [LoggerMessage(Level = LogLevel.Information, Message = "Confirmed PNR {Pnr}")]
+    private static partial void LogConfirmed(ILogger logger, string pnr);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Rejected payment for PNR {Pnr}: {Reason}")]
+    private static partial void LogRejected(ILogger logger, string pnr, string reason);
+
     [LoggerMessage(Level = LogLevel.Information, Message = "Held PNR {Pnr} on train {Train} run {RunDate} for {Passengers} passenger(s)")]
     private static partial void LogBooked(ILogger logger, string pnr, string train, DateOnly runDate, int passengers);
+}
+
+/// <summary>Payment captured money for a booking: confirm it, or ask for a refund.</summary>
+public sealed class PaymentSucceededConsumer(BookingService bookings) : IConsumer<PaymentSucceeded>
+{
+    public Task Consume(ConsumeContext<PaymentSucceeded> context) =>
+        bookings.ApplyPaymentAsync(context.Message, context.CancellationToken);
 }
