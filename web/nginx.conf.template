@@ -1,7 +1,14 @@
 # Local / in-cluster serving of the SPA. In AWS the same build is served from
 # S3 + CloudFront, with CloudFront routing /api/* to the ALB.
+#
+# Rendered at container start (envsubst). NGINX_LOCAL_RESOLVERS comes from the
+# image's entrypoint (the container's own DNS servers). Re-resolving keeps /api
+# working when the gateway container is recreated with a new address.
+resolver ${NGINX_LOCAL_RESOLVERS} valid=10s ipv6=off;
+
 upstream gateway {
-    server gateway:8080;
+    zone gateway 64k;
+    server gateway:8080 resolve;
     keepalive 32;
 }
 

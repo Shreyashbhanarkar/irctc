@@ -11,6 +11,14 @@ x-dotnet-env: &dotnet-env
   OTEL_EXPORTER_OTLP_PROTOCOL: grpc
   ConnectionStrings__RabbitMq: amqp://railbook:${RABBITMQ_PASSWORD:-railbook_local}@rabbitmq:5672
 
+# Shared by the gateway (checks passes) and the waiting room (issues them).
+x-waiting-room-env: &waiting-room-env
+  # Local-only value; real deployments read it from the secret store.
+  WaitingRoom__PassSecret: ${WAITING_ROOM_PASS_SECRET:-local-admission-secret}
+  # true keeps the queue open all day so it can be tried outside the Tatkal windows.
+  WaitingRoom__AlwaysOn: ${WAITING_ROOM_ALWAYS_ON:-false}
+  WaitingRoom__AdmitPerSecond: ${WAITING_ROOM_ADMIT_PER_SECOND:-50}
+
 services:
   postgres:
     image: postgres:17-alpine
@@ -184,18 +192,31 @@ services:
       valkey: { condition: service_healthy }
       mailpit: { condition: service_started }
 
+  # ---- waiting room (Tatkal queue, admission passes) ------------------------
+  waitingroom:
+    build: { context: ., dockerfile: src/WaitingRoom/Dockerfile }
+    image: railbook/waitingroom:local
+    environment:
+      <<: [*dotnet-env, *waiting-room-env]
+      ConnectionStrings__Valkey: valkey:6379,abortConnect=false
+    depends_on:
+      valkey: { condition: service_healthy }
+
   # ---- gateway (only public entry point for the API) ------------------------
   gateway:
     build: { context: ., dockerfile: src/Gateway/Dockerfile }
     image: railbook/gateway:local
     environment:
-      <<: *dotnet-env
+      <<: [*dotnet-env, *waiting-room-env]
+      # Load tests sign up many users from one IP.
+      RateLimiting__AuthPerMinutePerIp: ${AUTH_PER_MINUTE_PER_IP:-20}
     ports: ["8080:8080"]
     depends_on:
       identity: { condition: service_started }
       catalog: { condition: service_started }
       booking: { condition: service_started }
       payment: { condition: service_started }
+      waitingroom: { condition: service_started }
 
   # ---- web (React SPA + /api proxy) -----------------------------------------
   web:

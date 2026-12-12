@@ -47,6 +47,24 @@ Frontend with hot reload (needs the compose stack running for the API):
 
 then open http://localhost:5173.
 
+## Waiting room
+
+The queue only runs during the Tatkal openings (09:55–10:30 and 10:55–11:30 IST). To try it at any time:
+
+```powershell
+$env:WAITING_ROOM_ALWAYS_ON='true'; docker compose up -d waitingroom gateway
+```
+
+Load test (needs the room open; the sign-up limit is raised because every virtual user registers from one IP):
+
+```powershell
+$env:WAITING_ROOM_ALWAYS_ON='true'; $env:AUTH_PER_MINUTE_PER_IP='100000'; docker compose up -d waitingroom gateway
+```
+
+```powershell
+Get-Content tests/load/waiting-room.js | docker run --rm -i --add-host=host.docker.internal:host-gateway -e BASE_URL=http://host.docker.internal:3000 -e VUS=300 grafana/k6 run -
+```
+
 ## Layout
 
 ```
@@ -57,10 +75,12 @@ src/Catalog          stations, trains, timetable search, fares
 src/Booking          seat inventory (segment-aware), holds, PNR, availability, RAC/waitlist, cancellation
 src/Booking.Worker   hold expiry, waitlist promotion, chart preparation
 src/Payment          payments, mock provider + hosted checkout, signed webhooks, refunds
+src/WaitingRoom      Tatkal waiting room: FIFO tickets in Valkey, admission passes
 src/Notification     ticket, status-change, cancellation and refund emails (RabbitMQ consumer, SMTP)
 src/Messaging        event contracts + MassTransit/RabbitMQ setup with the EF Core outbox/inbox
 web/                 React (JavaScript) + Vite frontend, served by nginx
-tests/               xUnit v3 tests; integration tests use Testcontainers Postgres
+tests/               xUnit v3 tests; integration tests use Testcontainers (Postgres, Valkey)
+tests/load           k6 load tests
 deploy/docker        local container config
 .github/workflows    CI/CD
 ```

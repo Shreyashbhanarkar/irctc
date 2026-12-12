@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router'
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError, query } from '../lib/api.js'
 import { useAuth } from '../lib/auth.jsx'
@@ -11,6 +11,7 @@ import { Field, SelectInput, TextInput } from '../components/Field.jsx'
 import { Skeleton } from '../components/Skeleton.jsx'
 import styles from './Booking.module.css'
 import { usePageTitle } from '../components/usePageTitle.js'
+import { admissionHeaders, clearPass, currentPass, queuePath } from '../lib/admission.js'
 
 const emptyPassenger = () => ({ name: '', age: '', gender: '', berthPreference: '' })
 
@@ -123,14 +124,21 @@ function BookingForm({ params, availability }) {
   const max = onlyIfConfirmed ? Math.min(limit, Math.max(quota?.available ?? 0, 1)) : limit
   const short = quota ? passengers.length - quota.available : 0
 
+  const location = useLocation()
   const booking = useMutation({
-    mutationFn: (body) => api('/api/bookings', { method: 'POST', body, auth: true, headers: { 'Idempotency-Key': idempotencyKey } }),
+    mutationFn: (body) =>
+      api('/api/bookings', { method: 'POST', body, auth: true, headers: { 'Idempotency-Key': idempotencyKey, ...admissionHeaders() } }),
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ['availability'] })
       queryClient.invalidateQueries({ queryKey: ['bookings'] })
       navigate(`/bookings/${result.pnr}`)
     },
     onError: (error) => {
+      if (error instanceof ApiError && error.code === 'admission_required') {
+        // The window opened (or the pass ran out) while the form was open.
+        clearPass()
+        navigate(queuePath(location.pathname + location.search))
+      }
       if (error instanceof ApiError && error.code === 'idempotency_key_reused') setIdempotencyKey(newIdempotencyKey())
       if (error instanceof ApiError && ['not_available', 'waitlist_full'].includes(error.code)) queryClient.invalidateQueries({ queryKey: ['availability'] })
     },
@@ -261,6 +269,14 @@ export function BookPage() {
   const params = Object.fromEntries(['train', 'date', 'from', 'to', 'class', 'quota'].map((k) => [k, search.get(k) ?? '']))
   const lookup = { train: params.train, date: params.date, from: params.from, to: params.to, class: params.class }
   usePageTitle('Passenger details')
+  const location = useLocation()
+
+  // During a Tatkal window the form is reached through the waiting room.
+  const room = useQuery({
+    queryKey: ['queue-room'],
+    queryFn: ({ signal }) => api('/api/queue', { signal }),
+    staleTime: 15_000,
+  })
 
   const { data, isPending, isError, error } = useQuery({
     queryKey: ['availability', lookup],
@@ -268,6 +284,10 @@ export function BookPage() {
     staleTime: 30_000,
     enabled: Boolean(params.train && params.date && params.from && params.to && params.class),
   })
+
+  if (room.data?.active && !currentPass()) {
+    return <Navigate to={queuePath(location.pathname + location.search)} replace />
+  }
 
   return (
     <div className={`container ${styles.page}`}>

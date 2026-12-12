@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 
 namespace RailBook.Gateway.Tests;
 
-public sealed class GatewayTests(WebApplicationFactory<Program> factory) : IClassFixture<WebApplicationFactory<Program>>
+public sealed class GatewayTests(GatewayFactory factory) : IClassFixture<GatewayFactory>
 {
     [Theory]
     [InlineData("/health/live")]

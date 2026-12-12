@@ -11,6 +11,7 @@ import { MyBookingsPage } from './pages/MyBookingsPage.jsx'
 import { PnrPage } from './pages/PnrPage.jsx'
 import { RequireAuth } from './components/RequireAuth.jsx'
 import { PayPage } from './pages/PayPage.jsx'
+import { QueuePage } from './pages/QueuePage.jsx'
 
 export function App() {
   return (
@@ -26,6 +27,7 @@ export function App() {
         <Route path="book" element={<RequireAuth><BookPage /></RequireAuth>} />
         <Route path="bookings" element={<RequireAuth><MyBookingsPage /></RequireAuth>} />
         <Route path="bookings/:pnr" element={<RequireAuth><BookingPage /></RequireAuth>} />
+        <Route path="queue" element={<RequireAuth><QueuePage /></RequireAuth>} />
         <Route path="pnr" element={<PnrPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>
