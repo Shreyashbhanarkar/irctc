@@ -1,5 +1,5 @@
 # Local stack: everything runs in containers.
-#   docker compose up -d --build        start
+#   docker compose up -d --build        start  ->  http://localhost:3000
 #   docker compose logs -f gateway      follow a service
 #   docker compose down                 stop (keep data)
 #   docker compose down -v              stop and wipe data
@@ -69,18 +69,64 @@ services:
       ASPIRE_DASHBOARD_UNSECURED_ALLOW_ANONYMOUS: "true"
     ports: ["18888:18888"]
 
+  # ---- identity -------------------------------------------------------------
+  identity-migrate:
+    build: { context: ., dockerfile: src/Identity/Dockerfile }
+    image: railbook/identity:local
+    command: ["migrate"]
+    environment:
+      <<: *dotnet-env
+      ConnectionStrings__Postgres: Host=postgres;Database=railbook;Username=identity_svc;Password=identity_local_pw
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+
+  identity:
+    image: railbook/identity:local
+    environment:
+      <<: *dotnet-env
+      ConnectionStrings__Postgres: Host=postgres;Database=railbook;Username=identity_svc;Password=identity_local_pw
+    depends_on:
+      identity-migrate: { condition: service_completed_successfully }
+
+  # ---- catalog --------------------------------------------------------------
+  catalog-migrate:
+    build: { context: ., dockerfile: src/Catalog/Dockerfile }
+    image: railbook/catalog:local
+    command: ["migrate", "--seed"]
+    environment:
+      <<: *dotnet-env
+      ConnectionStrings__Postgres: Host=postgres;Database=railbook;Username=catalog_svc;Password=catalog_local_pw
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+
+  catalog:
+    image: railbook/catalog:local
+    environment:
+      <<: *dotnet-env
+      ConnectionStrings__Postgres: Host=postgres;Database=railbook;Username=catalog_svc;Password=catalog_local_pw
+    depends_on:
+      catalog-migrate: { condition: service_completed_successfully }
+
+  # ---- gateway (only public entry point for the API) ------------------------
   gateway:
-    build:
-      context: .
-      dockerfile: src/Gateway/Dockerfile
+    build: { context: ., dockerfile: src/Gateway/Dockerfile }
     image: railbook/gateway:local
     environment:
       <<: *dotnet-env
     ports: ["8080:8080"]
     depends_on:
-      postgres: { condition: service_healthy }
-      valkey: { condition: service_healthy }
-      rabbitmq: { condition: service_healthy }
+      identity: { condition: service_started }
+      catalog: { condition: service_started }
+
+  # ---- web (React SPA + /api proxy) -----------------------------------------
+  web:
+    build: { context: ./web }
+    image: railbook/web:local
+    ports: ["3000:8080"]
+    depends_on:
+      gateway: { condition: service_started }
 
 volumes:
   pgdata:

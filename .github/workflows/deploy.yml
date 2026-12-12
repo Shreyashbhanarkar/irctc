@@ -169,7 +169,7 @@ jobs:
           rev="$(helm history "$RELEASE" -n "$NAMESPACE" --max 1 -o json 2>/dev/null | jq -r '.[0].revision // empty' || true)"
           echo "revision=${rev}" >> "$GITHUB_OUTPUT"
 
-      # The chart runs DB migrations as a pre-upgrade hook Job (src/Migrator).
+      # The chart runs DB migrations as pre-upgrade hook Jobs (each service image with the `migrate` arg).
       # --rollback-on-failure reverts the release if pods or the hook fail.
       - if: steps.ready.outputs.ok == 'true'
         name: Helm upgrade

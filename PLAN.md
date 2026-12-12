@@ -65,7 +65,7 @@ I deliberately **merged** some boxes from the handbook. "Seat Inventory" and "Bo
 | Service | Responsibility | Scales on |
 |---|---|---|
 | `gateway` | YARP reverse proxy, JWT validation, per-user/IP rate limiting, waiting-room admission check | CPU / RPS |
-| `identity` | Signup, login, refresh, profile, saved passengers | CPU |
+| `identity` | Signup, login, refresh (RS256 JWT, rotating httpOnly refresh cookie), profile, JWKS | CPU |
 | `catalog` | Stations, trains, routes, schedules, search, cached availability | CPU (read-heavy, Redis-cached) |
 | `booking` | Seat inventory, holds, booking, PNR, cancellation, waitlist promotion | CPU + p95 latency |
 | `payment` | Payment intents, gateway adapter, webhooks, refunds | CPU |
@@ -142,7 +142,7 @@ booking.outbox(...)
 payment.payments(id, booking_id, amount, gateway, txn_id unique, status, created_at)
 payment.refunds(...)
 ```
-- Migrations: EF Core migrations, run as a **Kubernetes Job** before rollout (never on app startup).
+- Migrations: EF Core migrations, run by each service image's `migrate` command as a **Kubernetes Job** before rollout (never on app startup).
 - `seat_inventory` partitioned by `journey_date` month; old partitions detached → archived to S3.
 - Seed data: ~50 real-ish stations, ~30 trains, 120 days of journeys generated.
 
@@ -159,7 +159,7 @@ payment.refunds(...)
 | Validation | FluentValidation | |
 | Tests | xUnit, Testcontainers (real Postgres/Redis), WebApplicationFactory | Concurrency tests need a real DB |
 | Load test | k6 | Scripted 10:00 AM Tatkal scenario |
-| Frontend | React + TypeScript + Vite, TanStack Query, React Router, CSS Modules + design tokens | See §6 |
+| Frontend | React + JavaScript + Vite, TanStack Query, React Router, CSS Modules + design tokens | See §6 |
 | Containers | Multi-stage Dockerfiles, `chiseled` .NET runtime images (non-root, ~100MB) | Small, secure |
 | Local | Docker Compose (all services + pg + redis + rabbit + mailhog) | One command dev |
 | K8s packaging | Helm chart (one chart, per-service values) | |
@@ -292,8 +292,8 @@ Each phase ends with something runnable and committed.
 
 | Phase | Deliverable | Done when |
 |---|---|---|
-| **0. Foundation** | Solution skeleton, BuildingBlocks, Docker Compose infra, CI build+test | `docker compose up` brings up pg/redis/rabbit; `ci.yml`, `quality.yml`, `security.yml` green on PRs; Dependabot + branch protection on |
-| **1. Identity + Catalog** | Auth, stations/trains/routes, search API, seed data | Search Pune→Delhi returns trains via gateway |
+| **0. Foundation** ✅ | Solution skeleton, BuildingBlocks, Docker Compose infra, CI build+test | `docker compose up` brings up pg/redis/rabbit; `ci.yml`, `quality.yml`, `security.yml` green on PRs; Dependabot + branch protection on |
+| **1. Identity + Catalog** ✅ | Auth, stations/trains/routes, search API, seed data | Search Pune→Delhi returns trains via gateway |
 | **2. Booking core** | Seat inventory, segment masks, holds, PNR, booking API | Concurrency test: 500 parallel bookings on 72 seats → exactly 72 confirmed, 0 duplicates |
 | **3. Payment + Notification** | Mock gateway, webhooks, outbox → RabbitMQ → email | Book → pay → email in MailHog; late payment auto-refunds |
 | **4. Cancel / Waitlist / RAC** | Cancellation, refund rules, WL promotion, hold-expiry worker | Cancelling a confirmed seat promotes WL1 |

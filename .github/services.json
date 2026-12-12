@@ -6,6 +6,5 @@
   { "name": "booking-worker", "path": "src/Booking.Worker" },
   { "name": "payment",        "path": "src/Payment" },
   { "name": "waitingroom",    "path": "src/WaitingRoom" },
-  { "name": "notification",   "path": "src/Notification" },
-  { "name": "migrator",       "path": "src/Migrator" }
+  { "name": "notification",   "path": "src/Notification" }
 ]
