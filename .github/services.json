@@ -1,0 +1,11 @@
+[
+  { "name": "gateway",        "path": "src/Gateway" },
+  { "name": "identity",       "path": "src/Identity" },
+  { "name": "catalog",        "path": "src/Catalog" },
+  { "name": "booking",        "path": "src/Booking" },
+  { "name": "booking-worker", "path": "src/Booking.Worker" },
+  { "name": "payment",        "path": "src/Payment" },
+  { "name": "waitingroom",    "path": "src/WaitingRoom" },
+  { "name": "notification",   "path": "src/Notification" },
+  { "name": "migrator",       "path": "src/Migrator" }
+]

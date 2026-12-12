@@ -1,0 +1,225 @@
+name: Build images
+
+# Builds the container images for services that changed and gives *every*
+# service an image tagged `sha-<commit>`, so deploy.yml can roll out the whole
+# system with one tag. Unchanged services are re-tagged (manifest copy, no
+# rebuild). Release tags never rebuild - deploy.yml promotes these images.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "Directory.*.props"
+      - "global.json"
+      - "nuget.config"
+      - ".github/services.json"
+      - ".github/workflows/build-images.yml"
+  workflow_dispatch:
+    inputs:
+      rebuild_all:
+        description: "Rebuild every service (ignore change detection)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-images-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  REPO_PREFIX: railbook
+
+jobs:
+  plan:
+    name: Plan builds
+    # No AWS configured yet (phase 0-7) -> nothing to push to.
+    if: vars.AWS_ROLE_BUILD != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      retag: ${{ steps.plan.outputs.retag }}
+      tag: ${{ steps.plan.outputs.tag }}
+      registry: ${{ steps.ecr.outputs.registry }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_BUILD }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
+
+      # For each service: find the newest first-parent ancestor that already
+      # has an image in ECR. If nothing relevant changed since then, re-tag
+      # that image; otherwise build. Robust to skipped/failed earlier runs.
+      - id: plan
+        env:
+          REBUILD_ALL: ${{ inputs.rebuild_all || false }}
+        run: |
+          set -euo pipefail
+          tag="sha-${GITHUB_SHA::7}"
+          shared='^(src/BuildingBlocks/|Directory\..*\.props$|global\.json$|nuget\.config$)'
+          mapfile -t ancestors < <(git rev-list --first-parent --max-count=200 "${GITHUB_SHA}^" 2>/dev/null || true)
+
+          build='[]'; retag='[]'
+          while read -r svc; do
+            name="$(jq -r .name <<<"$svc")"
+            path="$(jq -r .path <<<"$svc")"
+            [[ -f "$path/Dockerfile" ]] || { echo "skip $name (no Dockerfile yet)"; continue; }
+
+            base=""
+            if [[ "$REBUILD_ALL" != "true" ]]; then
+              existing="$(aws ecr list-images --repository-name "$REPO_PREFIX/$name" \
+                --filter tagStatus=TAGGED --query 'imageIds[].imageTag' --output text 2>/dev/null | tr '\t' '\n' || true)"
+              for c in "${ancestors[@]}"; do
+                if grep -qx "sha-${c::7}" <<<"$existing"; then base="$c"; break; fi
+              done
+            fi
+
+            if [[ -z "$base" ]]; then
+              echo "$name: no reusable image - build"
+              build="$(jq -c --argjson s "$svc" '. + [$s]' <<<"$build")"
+              continue
+            fi
+
+            changed="$(git diff --name-only "$base" "$GITHUB_SHA")"
+            if grep -qE "$shared" <<<"$changed" || grep -q "^$path/" <<<"$changed"; then
+              echo "$name: changed since sha-${base::7} - build"
+              build="$(jq -c --argjson s "$svc" '. + [$s]' <<<"$build")"
+            else
+              echo "$name: unchanged - re-tag sha-${base::7}"
+              retag="$(jq -c --arg n "$name" --arg f "sha-${base::7}" '. + [{name: $n, from: $f}]' <<<"$retag")"
+            fi
+          done < <(jq -c '.[]' .github/services.json)
+
+          {
+            echo "tag=$tag"
+            echo "build=$build"
+            echo "retag=$retag"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### Image plan for \`$tag\`"
+            echo "- Build: $(jq -r 'map(.name) | join(", ")' <<<"$build")"
+            echo "- Re-tag: $(jq -r 'map("\(.name) (from \(.from))") | join(", ")' <<<"$retag")"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: Build ${{ matrix.service.name }}
+    needs: plan
+    if: needs.plan.outputs.build != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # OIDC to AWS + keyless cosign signing
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJSON(needs.plan.outputs.build) }}
+    env:
+      IMAGE: ${{ needs.plan.outputs.registry }}/railbook/${{ matrix.service.name }}
+      TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_BUILD }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # Build context is the repo root so services can reference BuildingBlocks.
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ matrix.service.path }}/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.IMAGE }}:${{ env.TAG }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha,scope=${{ matrix.service.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service.name }}
+
+      - name: Scan image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign image (keyless, GitHub OIDC identity)
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign sign --yes "${IMAGE}@${DIGEST}"
+
+  retag:
+    name: Re-tag unchanged services
+    needs: plan
+    if: needs.plan.outputs.retag != '[]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_BUILD }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Copy previous manifest to new tag
+        env:
+          SERVICES: ${{ needs.plan.outputs.retag }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          jq -c '.[]' <<<"$SERVICES" | while read -r svc; do
+            name="$(jq -r .name <<<"$svc")"; from="$(jq -r .from <<<"$svc")"
+            repo="$REPO_PREFIX/$name"
+            img="$(aws ecr batch-get-image --repository-name "$repo" \
+              --image-ids imageTag="$from" \
+              --accepted-media-types application/vnd.oci.image.index.v1+json application/vnd.docker.distribution.manifest.list.v2+json application/vnd.oci.image.manifest.v1+json application/vnd.docker.distribution.manifest.v2+json \
+              --query 'images[0]' --output json)"
+            aws ecr put-image --repository-name "$repo" --image-tag "$TAG" \
+              --image-manifest "$(jq -r .imageManifest <<<"$img")" \
+              --image-manifest-media-type "$(jq -r .imageManifestMediaType <<<"$img")" >/dev/null
+            echo "$name: $from -> $TAG"
+          done
+
+  summary:
+    name: Images ready
+    needs: [plan, build, retag]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          BUILD: ${{ needs.build.result }}
+          RETAG: ${{ needs.retag.result }}
+        run: |
+          for r in "$BUILD" "$RETAG"; do
+            [[ "$r" == "success" || "$r" == "skipped" ]] || { echo "::error::image job result: $r"; exit 1; }
+          done
+          echo "All images tagged ${{ needs.plan.outputs.tag }}"

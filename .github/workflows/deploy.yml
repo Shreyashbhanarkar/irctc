@@ -1,0 +1,216 @@
+name: Deploy
+
+# dev  : automatically after "Build images" succeeds on main
+# prod : on a release tag vX.Y.Z, after manual approval (GitHub Environment
+#        "prod" with required reviewers). Promotes the already-built
+#        sha-<commit> images by re-tagging - prod never rebuilds.
+# any  : manually (workflow_dispatch) to redeploy or roll back to a tag.
+
+on:
+  workflow_run:
+    workflows: ["Build images"]
+    types: [completed]
+    branches: [main]
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        type: choice
+        options: [dev, prod]
+        required: true
+      image_tag:
+        description: "Image tag to deploy (e.g. sha-1a2b3c4 or v1.4.0)"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  REPO_PREFIX: railbook
+  CHART: deploy/helm/railbook
+  RELEASE: railbook
+  NAMESPACE: railbook
+  HELM_VERSION: "v4.3.3"
+
+jobs:
+  resolve:
+    name: Resolve target
+    if: >
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request')
+    runs-on: ubuntu-latest
+    outputs:
+      environment: ${{ steps.r.outputs.environment }}
+      source_tag: ${{ steps.r.outputs.source_tag }}
+      deploy_tag: ${{ steps.r.outputs.deploy_tag }}
+      ref: ${{ steps.r.outputs.ref }}
+    steps:
+      - id: r
+        env:
+          EVENT: ${{ github.event_name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          IN_ENV: ${{ inputs.environment }}
+          IN_TAG: ${{ inputs.image_tag }}
+        run: |
+          set -euo pipefail
+          case "$EVENT" in
+            workflow_run)
+              env=dev; src="sha-${RUN_SHA::7}"; dst="$src"; ref="$RUN_SHA" ;;
+            push)  # release tag
+              env=prod; src="sha-${GITHUB_SHA::7}"; dst="$GITHUB_REF_NAME"; ref="$GITHUB_SHA" ;;
+            workflow_dispatch)
+              [[ "$IN_TAG" =~ ^(sha-[0-9a-f]{7}|v[0-9]+\.[0-9]+\.[0-9]+)$ ]] || { echo "::error::invalid image_tag '$IN_TAG'"; exit 1; }
+              env="$IN_ENV"; src="$IN_TAG"; dst="$IN_TAG"; ref="$GITHUB_SHA" ;;
+          esac
+          {
+            echo "environment=$env"; echo "source_tag=$src"; echo "deploy_tag=$dst"; echo "ref=$ref"
+          } >> "$GITHUB_OUTPUT"
+          echo "Deploy $dst (from $src) to $env at $ref" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Deploy to ${{ needs.resolve.outputs.environment }}
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: ${{ needs.resolve.outputs.environment }}
+      url: ${{ vars.APP_URL }}
+    concurrency:
+      group: deploy-${{ needs.resolve.outputs.environment }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TARGET_ENV: ${{ needs.resolve.outputs.environment }}
+      SOURCE_TAG: ${{ needs.resolve.outputs.source_tag }}
+      DEPLOY_TAG: ${{ needs.resolve.outputs.deploy_tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.ref }}
+          persist-credentials: false
+
+      - id: ready
+        run: |
+          if [[ -f "$CHART/Chart.yaml" && -n "${{ vars.AWS_ROLE_DEPLOY }}" && -n "${{ vars.EKS_CLUSTER }}" ]]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Helm chart or environment vars (AWS_ROLE_DEPLOY, EKS_CLUSTER) not set up yet - skipping deploy"
+          fi
+
+      - if: steps.ready.outputs.ok == 'true'
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_DEPLOY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - if: steps.ready.outputs.ok == 'true'
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
+
+      - if: steps.ready.outputs.ok == 'true'
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      # Only deploy images that our own build workflow on main signed.
+      - if: steps.ready.outputs.ok == 'true'
+        name: Verify image signatures
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          IDENTITY: ^${{ github.server_url }}/${{ github.repository }}/\.github/workflows/build-images\.yml@refs/heads/main$
+        run: |
+          set -euo pipefail
+          for path_name in $(jq -r '.[] | "\(.path)|\(.name)"' .github/services.json); do
+            path="${path_name%%|*}"; name="${path_name##*|}"
+            [[ -f "$path/Dockerfile" ]] || continue
+            cosign verify "$REGISTRY/$REPO_PREFIX/$name:$SOURCE_TAG" \
+              --certificate-identity-regexp "$IDENTITY" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              > /dev/null
+            echo "verified $name:$SOURCE_TAG"
+          done
+
+      - if: steps.ready.outputs.ok == 'true' && env.SOURCE_TAG != env.DEPLOY_TAG
+        name: Promote images (${{ env.SOURCE_TAG }} -> ${{ env.DEPLOY_TAG }})
+        run: |
+          set -euo pipefail
+          for path_name in $(jq -r '.[] | "\(.path)|\(.name)"' .github/services.json); do
+            path="${path_name%%|*}"; name="${path_name##*|}"
+            [[ -f "$path/Dockerfile" ]] || continue
+            repo="$REPO_PREFIX/$name"
+            img="$(aws ecr batch-get-image --repository-name "$repo" --image-ids imageTag="$SOURCE_TAG" \
+              --accepted-media-types application/vnd.oci.image.index.v1+json application/vnd.docker.distribution.manifest.list.v2+json application/vnd.oci.image.manifest.v1+json application/vnd.docker.distribution.manifest.v2+json \
+              --query 'images[0]' --output json)"
+            aws ecr put-image --repository-name "$repo" --image-tag "$DEPLOY_TAG" \
+              --image-manifest "$(jq -r .imageManifest <<<"$img")" \
+              --image-manifest-media-type "$(jq -r .imageManifestMediaType <<<"$img")" >/dev/null \
+              || echo "$name:$DEPLOY_TAG already exists (re-run)"
+            echo "promoted $name"
+          done
+
+      - if: steps.ready.outputs.ok == 'true'
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - if: steps.ready.outputs.ok == 'true'
+        name: Configure kubectl
+        run: aws eks update-kubeconfig --name "${{ vars.EKS_CLUSTER }}" --region "$AWS_REGION"
+
+      - if: steps.ready.outputs.ok == 'true'
+        name: Record current revision
+        id: before
+        run: |
+          rev="$(helm history "$RELEASE" -n "$NAMESPACE" --max 1 -o json 2>/dev/null | jq -r '.[0].revision // empty' || true)"
+          echo "revision=${rev}" >> "$GITHUB_OUTPUT"
+
+      # The chart runs DB migrations as a pre-upgrade hook Job (src/Migrator).
+      # --rollback-on-failure reverts the release if pods or the hook fail.
+      - if: steps.ready.outputs.ok == 'true'
+        name: Helm upgrade
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          helm upgrade --install "$RELEASE" "$CHART" \
+            --namespace "$NAMESPACE" --create-namespace \
+            -f "$CHART/values-aws.yaml" \
+            -f "$CHART/values-$TARGET_ENV.yaml" \
+            --set global.image.registry="$REGISTRY/$REPO_PREFIX" \
+            --set global.image.tag="$DEPLOY_TAG" \
+            --set global.environment="$TARGET_ENV" \
+            --rollback-on-failure \
+            --wait-for-jobs \
+            --timeout 15m
+
+      - if: steps.ready.outputs.ok == 'true'
+        name: Smoke tests
+        id: smoke
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+        run: |
+          if [[ -x deploy/scripts/smoke.sh ]]; then
+            deploy/scripts/smoke.sh "$APP_URL"
+          else
+            echo "::warning::deploy/scripts/smoke.sh not present - smoke tests skipped"
+          fi
+
+      - if: failure() && steps.smoke.outcome == 'failure' && steps.before.outputs.revision != ''
+        name: Roll back after failed smoke tests
+        run: |
+          helm rollback "$RELEASE" "${{ steps.before.outputs.revision }}" -n "$NAMESPACE" --wait --timeout 10m
+          echo "::error::Smoke tests failed - rolled back to revision ${{ steps.before.outputs.revision }}"
+
+      - if: always() && steps.ready.outputs.ok == 'true'
+        name: Release history
+        run: |
+          {
+            echo '### Helm history'
+            echo '```'
+            helm history "$RELEASE" -n "$NAMESPACE" --max 5 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,63 @@
+name: Load test
+
+# Runs a k6 scenario from the runner. One GitHub runner tops out at a few
+# thousand virtual users; for the full 10:00 AM Tatkal simulation (50k+ VUs)
+# run the same script in-cluster with the k6 operator (phase 9).
+
+on:
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: "Script under loadtest/ (without .js)"
+        type: choice
+        options: [smoke, search, tatkal]
+        default: smoke
+      vus:
+        description: "Peak virtual users"
+        type: number
+        default: 200
+      duration:
+        description: "Steady-state duration (e.g. 2m)"
+        type: string
+        default: "2m"
+
+permissions:
+  contents: read
+
+jobs:
+  k6:
+    runs-on: ubuntu-latest
+    environment: dev # never point load tests at prod from CI
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: ready
+        env:
+          SCRIPT: loadtest/${{ inputs.scenario }}.js
+        run: |
+          if [[ -f "$SCRIPT" && -n "${{ vars.APP_URL }}" ]]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::$SCRIPT missing or APP_URL not set for the dev environment"; exit 1
+          fi
+
+      - uses: grafana/setup-k6-action@c47136d33d365efbeb9ae7266908b5dcf98cdece # v1.3.0
+
+      - uses: grafana/run-k6-action@54385d2a25c222a08b4a3aec6b653b8fb370a1ed # v1.6.0
+        env:
+          BASE_URL: ${{ vars.APP_URL }}
+          VUS: ${{ inputs.vus }}
+          DURATION: ${{ inputs.duration }}
+        with:
+          path: loadtest/${{ inputs.scenario }}.js
+          flags: --summary-export=summary.json
+
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: k6-${{ inputs.scenario }}-${{ github.run_id }}
+          path: summary.json
+          if-no-files-found: ignore
