@@ -8,12 +8,12 @@ WORKDIR /src
 COPY global.json Directory.Build.props Directory.Packages.props ./
 COPY src/BuildingBlocks/RailBook.BuildingBlocks.csproj src/BuildingBlocks/
 COPY src/Gateway/RailBook.Gateway.csproj src/Gateway/
-RUN --mount=type=cache,id=nuget,target=/root/.nuget/packages \
+RUN --mount=type=cache,id=nuget,target=/root/.nuget/packages,sharing=locked \
     dotnet restore src/Gateway/RailBook.Gateway.csproj
 
 COPY src/BuildingBlocks/ src/BuildingBlocks/
 COPY src/Gateway/ src/Gateway/
-RUN --mount=type=cache,id=nuget,target=/root/.nuget/packages \
+RUN --mount=type=cache,id=nuget,target=/root/.nuget/packages,sharing=locked \
     dotnet publish src/Gateway/RailBook.Gateway.csproj -c Release -o /app --no-restore /p:UseAppHost=false
 
 # Chiseled = distroless Ubuntu: no shell, no package manager, non-root by default.

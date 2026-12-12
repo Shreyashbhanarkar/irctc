@@ -36,7 +36,7 @@ Roll back: run **Deploy** manually with `environment=prod`, `image_tag=v1.3.2`.
 | `RailBook.slnx` | Solution at repo root |
 | `global.json` | Pins SDK and sets `"test": { "runner": "Microsoft.Testing.Platform" }` (CI uses `dotnet test --solution ... --report-trx --coverage`) |
 | `src/<Service>/Dockerfile` | Built with the **repo root** as context. Service list lives in `.github/services.json` |
-| `src/Migrator` | Console app that runs EF migrations; the chart runs it as a Helm pre-upgrade hook Job |
+| `<service> migrate` | Each service image runs its own EF migrations (and `--seed`) when started with the `migrate` argument; the chart runs these as Helm pre-upgrade hook Jobs |
 | `web/package.json` | Scripts: `lint`, `typecheck`, `test` (Vitest), `build` → `web/dist` |
 | `deploy/helm/railbook/` | `values-aws.yaml`, `values-dev.yaml`, `values-prod.yaml`; reads `global.image.registry`, `global.image.tag`, `global.environment` |
 | `deploy/scripts/smoke.sh <base-url>` | Exit non-zero on failure |

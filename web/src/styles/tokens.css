@@ -1,0 +1,82 @@
+/*
+ * Design tokens. One brand colour (navy), neutral slate greys, and semantic
+ * colours reserved for state (available / waitlist / unavailable / error).
+ */
+:root {
+  /* Neutrals */
+  --gray-0: #ffffff;
+  --gray-25: #fafbfc;
+  --gray-50: #f5f6f8;
+  --gray-100: #eceef2;
+  --gray-200: #dde1e7;
+  --gray-300: #c6ccd5;
+  --gray-400: #9aa3b0;
+  --gray-500: #6b7482;
+  --gray-600: #535b68;
+  --gray-700: #3b424d;
+  --gray-800: #262b33;
+  --gray-900: #161a1f;
+
+  /* Brand */
+  --navy-50: #eef2f9;
+  --navy-100: #d9e2f1;
+  --navy-500: #2a5196;
+  --navy-600: #1b3a6b;
+  --navy-700: #142d54;
+
+  /* State */
+  --green-50: #e9f5ee;
+  --green-700: #1c6b3e;
+  --amber-50: #fdf4e3;
+  --amber-700: #8a5a00;
+  --red-50: #fcecec;
+  --red-600: #b42318;
+  --red-700: #912018;
+
+  /* Semantic */
+  --color-bg: var(--gray-50);
+  --color-surface: var(--gray-0);
+  --color-surface-muted: var(--gray-25);
+  --color-border: var(--gray-200);
+  --color-border-strong: var(--gray-300);
+  --color-text: var(--gray-900);
+  --color-text-muted: var(--gray-600);
+  --color-text-subtle: var(--gray-500);
+  --color-primary: var(--navy-600);
+  --color-primary-hover: var(--navy-700);
+  --color-primary-soft: var(--navy-50);
+  --color-focus: #2a6df4;
+  --color-danger: var(--red-600);
+
+  /* Type */
+  --font-sans: 'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-base: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.375rem;
+  --text-2xl: 1.75rem;
+  --leading-tight: 1.25;
+  --leading-normal: 1.5;
+
+  /* Space: 4px grid */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+
+  /* Shape */
+  --radius-sm: 4px;
+  --radius: 6px;
+  --control-height: 40px;
+  --control-height-sm: 32px;
+  --shadow-popover: 0 4px 16px rgb(22 26 31 / 0.12), 0 1px 3px rgb(22 26 31 / 0.08);
+
+  --container: 1200px;
+}

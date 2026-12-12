@@ -1,0 +1,90 @@
+.form {
+  display: grid;
+  grid-template-columns: minmax(0, 2.4fr) minmax(150px, 1fr) minmax(160px, 1fr) auto;
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.stations {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 32px minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: start;
+}
+
+.swap {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-top: 28px;
+  padding: 0;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 50%;
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.swap:hover {
+  border-color: var(--gray-400);
+  color: var(--color-primary);
+}
+
+.submit {
+  padding-top: 26px;
+  min-width: 140px;
+}
+
+.quickDates {
+  display: flex;
+  gap: var(--space-3);
+  margin-top: 2px;
+}
+
+.quickDates button {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--color-primary);
+  cursor: pointer;
+}
+
+.quickDates button[aria-pressed='true'] {
+  color: var(--color-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+@media (max-width: 960px) {
+  .form {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .stations {
+    grid-column: 1 / -1;
+  }
+
+  .submit {
+    grid-column: 1 / -1;
+    padding-top: 0;
+  }
+}
+
+@media (max-width: 560px) {
+  .form {
+    grid-template-columns: 1fr;
+  }
+
+  .stations {
+    grid-template-columns: 1fr;
+  }
+
+  .swap {
+    justify-self: end;
+    margin: -4px 0;
+    transform: rotate(90deg);
+  }
+}

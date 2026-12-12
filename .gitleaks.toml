@@ -1,0 +1,10 @@
+# Extend the default ruleset; local-only development credentials are allowed.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Local docker-compose credentials (not used outside a developer machine)"
+paths = [
+  '''^compose\.yaml$''',
+  '''^deploy/docker/''',
+]

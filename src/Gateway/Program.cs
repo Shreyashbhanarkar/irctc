@@ -1,11 +1,16 @@
 using System.Globalization;
 using System.Threading.RateLimiting;
 using RailBook.BuildingBlocks;
+using RailBook.BuildingBlocks.Auth;
 using RailBook.Gateway;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.AddServiceDefaults("gateway");
+
+// Validates tokens when present so rate limits key on the user, and so
+// routes marked AuthorizationPolicy=default reject anonymous calls early.
+builder.AddRailBookAuthentication();
 
 builder.Services.AddReverseProxy()
     .LoadFromConfig(builder.Configuration.GetSection("ReverseProxy"));
@@ -39,7 +44,9 @@ builder.Services.AddRateLimiter(options =>
 var app = builder.Build();
 
 app.UseServiceDefaults();
+app.UseAuthentication();
 app.UseRateLimiter();
+app.UseAuthorization();
 
 app.MapDefaultEndpoints();
 app.MapGet("/api", () => Results.Ok(new { service = "railbook-gateway", status = "ok" }))
