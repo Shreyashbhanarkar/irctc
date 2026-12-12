@@ -10,6 +10,8 @@ RUN npm run build
 
 # Unprivileged nginx: runs as uid 101 and listens on 8080.
 FROM nginxinc/nginx-unprivileged:1.29-alpine AS runtime
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+# The entrypoint renders templates into conf.d and exports NGINX_LOCAL_RESOLVERS.
+ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
+COPY nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY --from=build /web/dist /usr/share/nginx/html
 EXPOSE 8080

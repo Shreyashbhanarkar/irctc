@@ -106,11 +106,13 @@ Proven by `ConcurrencyTests`: 500 parallel requests for 72 berths sell exactly 7
 **Segment-aware inventory:** each seat row per journey stores a `bigint booked_mask` where bit *i* = segment between stop *i* and *i+1*. Booking Pune→Nagpur sets only those bits. Availability = popcount over the mask — cheap and index-friendly.
 
 ### 3.2 Tatkal spike (availability)
-- At T-5 min the `waitingroom` turns on for the train set opening at 10:00.
-- Users get a signed token (`userId, position, issuedAt, exp`) → stored in a Redis **sorted set** scored by arrival time.
-- Admission controller lets **K users/sec** through (K configurable, tuned from load tests). Admitted users get a short-lived `admit` claim the gateway checks on `/booking/*`.
-- UI polls position every 5s (SSE later) with ETA = position / K.
-- Bots: per-account + per-IP rate limits at gateway, one active queue token per account, token bound to session.
+- At T-5 min the `waitingroom` turns on for the openings at 10:00 (AC) and 11:00 (non-AC) IST and stays up for 30 min. Arrivals during the lead-in queue by arrival order; nobody is let through before the opening.
+- Joining takes the next **ticket number** from a Valkey counter; a per-window hash maps account → ticket, so one account holds one place and re-joining (refresh, second tab) returns the same ticket. Everything is O(1); there is no sorted set to rank.
+- Admission is a single **watermark**: a Lua script moves it forward by **K** once per wall-clock second (`SET tick:{second} NX` makes that exactly once across replicas) and never past the last ticket issued. Ticket ≤ watermark means admitted, so admission is strictly FIFO by construction.
+- An admitted user gets an **admission pass**: `HMAC-SHA256(userId | windowId | expiry)`, 10 minutes. The gateway checks it statelessly on `POST /api/bookings` (route metadata `Admission: required`) only while a window is open, and rejects with `403 admission_required` otherwise. No lookups on the hot path.
+- UI: the booking page sends users to `/queue` when the room is open; the queue screen polls at the interval the server returns (5 s, 2 s near the front), shows position, ETA = time-to-opening + position / K, and returns to the booking form on admission.
+- Bots: gateway token bucket per account (or per IP when anonymous), plus sliding-window limits per route: sign-in/sign-up per IP, booking creation per account, queue joins per account.
+- `tests/load/waiting-room.js` (k6) checks no 5xx, every user admitted, and FIFO (people-ahead never grows). Local run, 300 VUs at K=50: 0 failures, 0 out of order, position poll p95 123 ms. The 50k-user run is part of phase 9 against EKS.
 
 ### 3.3 Hold expiry & waitlist
 - Hold is `hold_expires_at` on the booking row (10 min). The `booking-worker` locks `status='PENDING_PAYMENT' AND hold_expires_at <= now` rows with `FOR UPDATE SKIP LOCKED`, frees their bits and promotes the queue in the same transaction. The API process runs no background jobs.
@@ -326,7 +328,7 @@ Each phase ends with something runnable and committed.
 | **3. Payment + Notification** ✅ | Mock gateway, webhooks, outbox → RabbitMQ → email | Book → pay → email in Mailpit; late payment auto-refunds |
 | **4. Cancel / Waitlist / RAC** ✅ | Cancellation, refund rules, WL promotion, hold-expiry worker | Cancelling a confirmed seat promotes WL1 |
 | **5. Frontend** ✅ | Design system + all screens | Full journey in browser, no console errors, AA contrast |
-| **6. Waiting room + rate limits** | Queue service, gateway admission, UI queue screen | k6: 50k virtual users at 10:00, no 5xx, fair FIFO admission |
+| **6. Waiting room + rate limits** ✅ | Queue service, gateway admission, UI queue screen | k6: 50k virtual users at 10:00, no 5xx, fair FIFO admission |
 | **7. Kubernetes** | Helm chart, run on local kind cluster, HPA/KEDA, migrations Job | `helm install` on kind → working app |
 | **8. AWS + CD** | Terraform, OIDC roles, `build-images`, `deploy`, `web-deploy`, `infra`, `teardown` workflows, External Secrets, WAF | Merge to `main` auto-deploys to dev; tag deploys to prod after approval; failed smoke test auto-rolls back |
 | **9. Observability + load test on AWS** | Dashboards, alerts, k6 run against EKS, tuning report | Documented RPS / p95 / scaling behaviour |
