@@ -235,7 +235,10 @@ How it is held to that (phase 5):
   /...
 /deploy
   /docker                compose files
-  /helm/railbook         chart + values-{local,aws}.yaml
+  /helm/railbook         chart + values-{local,aws,dev,prod}.yaml
+  /helm/railbook-infra   local Postgres/Valkey/RabbitMQ/Mailpit for kind
+  /kind                  cluster config + up.sh
+  /tools                 kind/kubectl/helm toolbox image
   /terraform             modules: vpc, eks, rds, redis, mq, ecr, cdn
 /loadtest                k6 scripts
 /.github/workflows
@@ -259,6 +262,10 @@ How it is held to that (phase 5):
 | Registry | ECR with image scanning | |
 | Edge protection | AWS WAF on ALB/CloudFront (rate rules, bot control) | |
 | DNS | Route 53 | Optional — needs a domain |
+
+**Chart (`deploy/helm/railbook`, phase 7).** One chart for every service: each entry under `services:` renders a Deployment, Service, PDB and either an HPA or, with KEDA, a ScaledObject (CPU + the Tatkal cron pre-scale; notification scales on RabbitMQ queue depth). Migrations are `pre-install/pre-upgrade` hook Jobs running the service image with `migrate`; credentials come from one Secret (rendered locally, External Secrets on AWS) created by an earlier hook. Pods run non-root with a read-only root filesystem, dropped capabilities, `RuntimeDefault` seccomp, no service-account token, startup/readiness/liveness probes, a `preStop` drain and spread across nodes and zones. `deploy/helm/railbook-infra` provides Postgres/Valkey/RabbitMQ/Mailpit on kind only. CI lints every values combination and validates the rendered manifests with kubeconform.
+
+**Terraform (`deploy/terraform`, phase 8).** `bootstrap/` (once per account: state bucket + lock table, ECR, GitHub OIDC and the build/plan/apply roles), `modules/railbook/` (one environment) and `envs/{dev,prod}`. Edge: CloudFront serves the SPA from S3 and sends `/api/*` to an ALB that only accepts CloudFront's origin-facing ranges plus a secret header; WAF (per-IP rate rule + AWS managed rules) sits on CloudFront. The ALB's target group is Terraform's, and the chart's `TargetGroupBinding` attaches gateway pods to it, so no DNS name has to be fed back from the cluster. Terraform generates every credential into one Secrets Manager secret; External Secrets (Pod Identity, read access to that secret only) copies it into the cluster; a `db-init` hook creates the per-service Postgres roles on RDS before migrations. The gateway trusts two proxy hops on AWS (`ForwardedHeaders__ForwardLimit=2`), so per-IP limits see the real client. Setup steps and costs: `deploy/terraform/README.md`. CI runs `terraform fmt`/`validate` on every root. Nothing here has been applied to an AWS account yet.
 
 **Resilience:** PodDisruptionBudgets, topology spread across 3 AZs, readiness gates, graceful shutdown, Polly retry + circuit breaker on inter-service calls, rolling deploys.
 
@@ -329,8 +336,8 @@ Each phase ends with something runnable and committed.
 | **4. Cancel / Waitlist / RAC** ✅ | Cancellation, refund rules, WL promotion, hold-expiry worker | Cancelling a confirmed seat promotes WL1 |
 | **5. Frontend** ✅ | Design system + all screens | Full journey in browser, no console errors, AA contrast |
 | **6. Waiting room + rate limits** ✅ | Queue service, gateway admission, UI queue screen | k6: 50k virtual users at 10:00, no 5xx, fair FIFO admission |
-| **7. Kubernetes** | Helm chart, run on local kind cluster, HPA/KEDA, migrations Job | `helm install` on kind → working app |
-| **8. AWS + CD** | Terraform, OIDC roles, `build-images`, `deploy`, `web-deploy`, `infra`, `teardown` workflows, External Secrets, WAF | Merge to `main` auto-deploys to dev; tag deploys to prod after approval; failed smoke test auto-rolls back |
+| **7. Kubernetes** ✅ | Helm chart, run on local kind cluster, HPA/KEDA, migrations Job | `helm install` on kind → working app |
+| **8. AWS + CD** (written and validated; needs an AWS account to apply) | Terraform, OIDC roles, `build-images`, `deploy`, `web-deploy`, `infra`, `teardown` workflows, External Secrets, WAF | Merge to `main` auto-deploys to dev; tag deploys to prod after approval; failed smoke test auto-rolls back |
 | **9. Observability + load test on AWS** | Dashboards, alerts, k6 run against EKS, tuning report | Documented RPS / p95 / scaling behaviour |
 
 ---

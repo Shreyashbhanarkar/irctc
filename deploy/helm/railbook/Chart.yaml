@@ -1,0 +1,6 @@
+apiVersion: v2
+name: railbook
+description: RailBook train reservation services (gateway, identity, catalog, booking, payment, waiting room, notification, web).
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

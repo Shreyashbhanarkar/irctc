@@ -16,6 +16,7 @@ concurrency:
 env:
   DOTNET_VERSION: "10.0.x"
   NODE_VERSION: "24"
+  HELM_VERSION: "v4.3.3"
   DOTNET_NOLOGO: "true"
   DOTNET_CLI_TELEMETRY_OPTOUT: "true"
   SOLUTION: RailBook.slnx
@@ -27,6 +28,8 @@ jobs:
     outputs:
       dotnet: ${{ steps.gate.outputs.dotnet }}
       web: ${{ steps.gate.outputs.web }}
+      helm: ${{ steps.gate.outputs.helm }}
+      terraform: ${{ steps.gate.outputs.terraform }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,6 +50,12 @@ jobs:
             web:
               - 'web/**'
               - '.github/workflows/ci.yml'
+            helm:
+              - 'deploy/helm/**'
+              - '.github/workflows/ci.yml'
+            terraform:
+              - 'deploy/terraform/**'
+              - '.github/workflows/ci.yml'
 
       # Jobs only run when the code they test exists, so main stays green
       # while the repo is being scaffolded phase by phase.
@@ -54,14 +63,17 @@ jobs:
         env:
           DOTNET_CHANGED: ${{ steps.changes.outputs.dotnet }}
           WEB_CHANGED: ${{ steps.changes.outputs.web }}
+          HELM_CHANGED: ${{ steps.changes.outputs.helm }}
+          TF_CHANGED: ${{ steps.changes.outputs.terraform }}
           FORCE: ${{ github.event_name == 'workflow_dispatch' }}
         run: |
-          dotnet=false; web=false
+          dotnet=false; web=false; helm=false; terraform=false
           if [[ -f "$SOLUTION" ]] && [[ "$DOTNET_CHANGED" == "true" || "$FORCE" == "true" ]]; then dotnet=true; fi
           if [[ -f web/package.json ]] && [[ "$WEB_CHANGED" == "true" || "$FORCE" == "true" ]]; then web=true; fi
-          echo "dotnet=$dotnet" >> "$GITHUB_OUTPUT"
-          echo "web=$web" >> "$GITHUB_OUTPUT"
-          echo "dotnet=$dotnet web=$web"
+          if [[ -f deploy/helm/railbook/Chart.yaml ]] && [[ "$HELM_CHANGED" == "true" || "$FORCE" == "true" ]]; then helm=true; fi
+          if [[ -d deploy/terraform ]] && [[ "$TF_CHANGED" == "true" || "$FORCE" == "true" ]]; then terraform=true; fi
+          { echo "dotnet=$dotnet"; echo "web=$web"; echo "helm=$helm"; echo "terraform=$terraform"; } >> "$GITHUB_OUTPUT"
+          echo "dotnet=$dotnet web=$web helm=$helm terraform=$terraform"
 
   dotnet:
     name: .NET build & test
@@ -149,12 +161,77 @@ jobs:
       - run: npm test -- --run
       - run: npm run build
 
+  helm:
+    name: Helm lint & schema check
+    needs: detect
+    if: needs.detect.outputs.helm == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      # Every values combination a real install uses, rendered and checked
+      # against the Kubernetes schemas (CRDs such as KEDA's are skipped).
+      - name: Lint and validate
+        run: |
+          set -euo pipefail
+          chart=deploy/helm/railbook
+          combos=("" "-f $chart/values-local.yaml")
+          for env in dev prod; do
+            # The target group ARN comes from Terraform at deploy time; any well-formed one will do here.
+            [[ -f $chart/values-aws.yaml && -f $chart/values-$env.yaml ]] && combos+=("-f $chart/values-aws.yaml -f $chart/values-$env.yaml --set targetGroupBinding.targetGroupARN=arn:aws:elasticloadbalancing:ap-south-1:000000000000:targetgroup/ci/0")
+          done
+          for combo in "${combos[@]}"; do
+            echo "::group::helm $combo"
+            # shellcheck disable=SC2086
+            helm lint --strict "$chart" $combo
+            # shellcheck disable=SC2086
+            helm template railbook "$chart" -n railbook $combo \
+              | docker run --rm -i ghcr.io/yannh/kubeconform:v0.7.0 -strict -ignore-missing-schemas -summary -
+            echo "::endgroup::"
+          done
+          helm lint --strict deploy/helm/railbook-infra
+
+  terraform:
+    name: Terraform fmt & validate
+    needs: detect
+    if: needs.detect.outputs.terraform == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+
+      # No cloud credentials: providers and modules only, no backend.
+      - name: Validate every root
+        working-directory: deploy/terraform
+        run: |
+          set -euo pipefail
+          terraform fmt -recursive -check -diff
+          for root in bootstrap envs/*; do
+            echo "::group::$root"
+            terraform -chdir="$root" init -backend=false -input=false
+            terraform -chdir="$root" validate
+            echo "::endgroup::"
+          done
+
   # Single required status check for branch protection: passes when every
   # job that was supposed to run succeeded (skipped jobs are fine).
   ci-ok:
     name: CI OK
     if: always()
-    needs: [detect, dotnet, web]
+    needs: [detect, dotnet, web, helm, terraform]
     runs-on: ubuntu-latest
     steps:
       - env:

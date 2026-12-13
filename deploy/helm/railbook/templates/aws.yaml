@@ -1,0 +1,105 @@
+{{- /* AWS-only pieces. Hook weights: store -20, secret -10, db-init -5, migrations 0. */}}
+{{- if and .Values.externalSecrets.enabled .Values.externalSecrets.createStore }}
+---
+# Uses the External Secrets controller's own Pod Identity (Terraform grants it this secret only).
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: {{ .Values.externalSecrets.storeName }}
+  labels:
+    {{- include "railbook.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-20"
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  provider:
+    aws:
+      service: SecretsManager
+      region: {{ required "externalSecrets.region is required" .Values.externalSecrets.region }}
+{{- end }}
+{{- if .Values.dbInit.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: db-init
+  labels:
+    {{- include "railbook.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-6"
+    helm.sh/hook-delete-policy: before-hook-creation
+data:
+  init.sql: |
+{{ .Files.Get "files/db-init.sql" | indent 4 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-init
+  labels:
+    {{- include "railbook.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 6
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        {{- include "railbook.labels" . | nindent 8 }}
+        app.kubernetes.io/name: db-init
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+        runAsUser: 70 # postgres in the alpine image
+      containers:
+        - name: psql
+          image: {{ .Values.dbInit.image }}
+          command: ["sh", "-c"]
+          args:
+            - >-
+              exec psql "$ADMIN_DSN" -f /sql/init.sql
+              -v identity_pw="$IDENTITY_PW" -v catalog_pw="$CATALOG_PW"
+              -v booking_pw="$BOOKING_PW" -v payment_pw="$PAYMENT_PW"
+          env:
+            - { name: HOME, value: /tmp }
+            {{- range $name, $key := dict "ADMIN_DSN" "postgres-admin" "IDENTITY_PW" "identity-db-password" "CATALOG_PW" "catalog-db-password" "BOOKING_PW" "booking-db-password" "PAYMENT_PW" "payment-db-password" }}
+            - name: {{ $name }}
+              valueFrom: { secretKeyRef: { name: {{ $.Values.secrets.name }}, key: {{ $key }} } }
+            {{- end }}
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 128Mi }
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          volumeMounts:
+            - { name: sql, mountPath: /sql, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: sql
+          configMap: { name: db-init }
+        - name: tmp
+          emptyDir: { sizeLimit: 16Mi }
+{{- end }}
+{{- if .Values.targetGroupBinding.enabled }}
+---
+# Registers gateway pod IPs in the Terraform-managed ALB target group.
+apiVersion: elbv2.k8s.aws/v1beta1
+kind: TargetGroupBinding
+metadata:
+  name: gateway
+  labels:
+    {{- include "railbook.labels" . | nindent 4 }}
+spec:
+  serviceRef:
+    name: gateway
+    port: 8080
+  targetGroupARN: {{ required "targetGroupBinding.targetGroupARN is required" .Values.targetGroupBinding.targetGroupARN }}
+  targetType: ip
+{{- end }}

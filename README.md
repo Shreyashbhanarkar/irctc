@@ -65,6 +65,20 @@ $env:WAITING_ROOM_ALWAYS_ON='true'; $env:AUTH_PER_MINUTE_PER_IP='100000'; docker
 Get-Content tests/load/waiting-room.js | docker run --rm -i --add-host=host.docker.internal:host-gateway -e BASE_URL=http://host.docker.internal:3000 -e VUS=300 grafana/k6 run -
 ```
 
+## Kubernetes (kind)
+
+The same images run on a local three-node kind cluster through the Helm chart used on EKS. Only Docker is needed; kind, kubectl and Helm run from a toolbox image (`deploy/tools`).
+
+```powershell
+bash deploy/kind/up.sh
+```
+
+That builds the images, loads them into the nodes, installs metrics-server and KEDA, the local infrastructure chart (Postgres, Valkey, RabbitMQ, Mailpit) and RailBook. The app is at http://localhost:8081 and the inbox at http://localhost:8026. Run any tool with `bash scripts/k8s.sh kubectl get pods -n railbook`; remove the cluster with `bash deploy/kind/up.sh --down`.
+
+## AWS
+
+Terraform for dev and prod (VPC, EKS, RDS, ElastiCache, Amazon MQ, CloudFront + WAF, Secrets Manager, GitHub OIDC roles) is in [deploy/terraform](deploy/terraform/README.md), with the setup steps and costs. Deploys run from GitHub Actions; nothing is applied from a laptop after bootstrap.
+
 ## Layout
 
 ```
@@ -82,5 +96,9 @@ web/                 React (JavaScript) + Vite frontend, served by nginx
 tests/               xUnit v3 tests; integration tests use Testcontainers (Postgres, Valkey)
 tests/load           k6 load tests
 deploy/docker        local container config
+deploy/helm          railbook chart (all services) + railbook-infra (local Postgres/Valkey/RabbitMQ/Mailpit)
+deploy/kind          local cluster config and bring-up script
+deploy/terraform     AWS: bootstrap, per-environment module, dev/prod roots
+deploy/scripts       post-deploy smoke test
 .github/workflows    CI/CD
 ```

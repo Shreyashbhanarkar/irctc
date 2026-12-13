@@ -1,0 +1,41 @@
+# EKS (deploy/terraform). CI adds: global.image.registry/tag, global.environment,
+# targetGroupBinding.targetGroupARN, and values-<env>.yaml.
+global:
+  image:
+    pullPolicy: IfNotPresent
+  aspnetEnvironment: Production
+
+externalSecrets:
+  enabled: true
+  createStore: true
+  storeName: aws-secrets-manager
+  storeKind: SecretStore
+  region: ap-south-1
+
+dbInit:
+  enabled: true
+
+keda:
+  enabled: true
+
+targetGroupBinding:
+  enabled: true
+
+# CloudFront -> ALB -> pod: the client IP is two hops from the right of X-Forwarded-For.
+dotnetEnv:
+  ForwardedHeaders__ForwardLimit: "2"
+
+services:
+  notification:
+    env:
+      Email__Host: email-smtp.ap-south-1.amazonaws.com
+      Email__Port: "587"
+      Email__UseTls: "true"
+    secretEnv:
+      ConnectionStrings__RabbitMq: rabbitmq
+      ConnectionStrings__Valkey: valkey
+      Email__Username: smtp-username
+      Email__Password: smtp-password
+  # The SPA is served by CloudFront from S3 (web-deploy workflow).
+  web:
+    enabled: false

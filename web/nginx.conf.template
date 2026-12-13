@@ -4,11 +4,13 @@
 # Rendered at container start (envsubst). NGINX_LOCAL_RESOLVERS comes from the
 # image's entrypoint (the container's own DNS servers). Re-resolving keeps /api
 # working when the gateway container is recreated with a new address.
+# GATEWAY_HOST must be a name nginx's resolver can answer without search
+# domains: "gateway" under compose, the service FQDN under Kubernetes.
 resolver ${NGINX_LOCAL_RESOLVERS} valid=10s ipv6=off;
 
 upstream gateway {
     zone gateway 64k;
-    server gateway:8080 resolve;
+    server ${GATEWAY_HOST}:8080 resolve;
     keepalive 32;
 }
 

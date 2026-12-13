@@ -1,0 +1,89 @@
+{{- range $name, $svc := .Values.services }}
+{{- if ne $svc.enabled false }}
+{{- $auto := and $svc.autoscaling $svc.autoscaling.enabled }}
+{{- if and $.Values.keda.enabled $svc.keda }}
+---
+# KEDA owns the HPA for this service.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "railbook.labels" $ | nindent 4 }}
+spec:
+  scaleTargetRef:
+    name: {{ $name }}
+  {{- if $auto }}
+  minReplicaCount: {{ $svc.autoscaling.minReplicas }}
+  maxReplicaCount: {{ $svc.autoscaling.maxReplicas }}
+  {{- else }}
+  minReplicaCount: {{ $svc.replicas }}
+  maxReplicaCount: {{ $svc.keda.maxReplicas | default $svc.replicas }}
+  {{- end }}
+  triggers:
+    {{- if $auto }}
+    - type: cpu
+      metricType: Utilization
+      metadata: { value: {{ $svc.autoscaling.targetCPU | quote }} }
+    {{- end }}
+    {{- with $svc.keda.prescaleReplicas }}
+    - type: cron
+      metadata:
+        timezone: {{ $.Values.keda.prescale.timezone }}
+        start: {{ $.Values.keda.prescale.start | quote }}
+        end: {{ $.Values.keda.prescale.end | quote }}
+        desiredReplicas: {{ . | quote }}
+    {{- end }}
+    {{- range $svc.keda.queues }}
+    - type: rabbitmq
+      metadata:
+        queueName: {{ . }}
+        mode: QueueLength
+        value: {{ $svc.keda.queueLength | quote }}
+      authenticationRef:
+        name: rabbitmq
+    {{- end }}
+{{- else if $auto }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "railbook.labels" $ | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ $name }}
+  minReplicas: {{ $svc.autoscaling.minReplicas }}
+  maxReplicas: {{ $svc.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: {{ $svc.autoscaling.targetCPU }} }
+  behavior:
+    # Scale up fast for the Tatkal spike, down slowly.
+    scaleUp:
+      stabilizationWindowSeconds: 0
+      policies: [{ type: Percent, value: 100, periodSeconds: 30 }]
+    scaleDown:
+      stabilizationWindowSeconds: 300
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if .Values.keda.enabled }}
+---
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: rabbitmq
+  labels:
+    {{- include "railbook.labels" . | nindent 4 }}
+spec:
+  secretTargetRef:
+    - parameter: host
+      name: {{ .Values.secrets.name }}
+      key: rabbitmq
+{{- end }}

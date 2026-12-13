@@ -1,0 +1,186 @@
+# Defaults shared by every environment. values-local.yaml (kind) and
+# values-aws.yaml + values-{dev,prod}.yaml (EKS) layer on top.
+
+global:
+  image:
+    # Images are <registry>/<service>:<tag>. CI sets the ECR registry and the git SHA tag.
+    registry: railbook
+    tag: local
+    pullPolicy: IfNotPresent
+  environment: local
+  # ASPNETCORE_ENVIRONMENT for every .NET service.
+  aspnetEnvironment: Production
+
+# Every credential comes from one Secret; the chart never holds real secrets.
+secrets:
+  name: railbook-secrets
+  # true renders the Secret from `values` below (kind only).
+  create: false
+  values: {}
+
+# On AWS, External Secrets Operator fills the Secret from Secrets Manager.
+externalSecrets:
+  enabled: false
+  storeName: aws-secrets-manager
+  storeKind: ClusterSecretStore
+  # One JSON secret whose keys match the secretEnv keys below.
+  remoteKey: railbook/app
+  refreshInterval: 1h
+  # Render a namespaced SecretStore that uses the controller's own AWS identity.
+  createStore: false
+  region: ""
+
+# Creates the per-service Postgres roles and schemas (RDS has no init scripts).
+dbInit:
+  enabled: false
+  image: postgres:17-alpine
+
+# Attach gateway pods to an ALB target group created outside the cluster (Terraform).
+targetGroupBinding:
+  enabled: false
+  targetGroupARN: ""
+
+# Non-secret environment for every .NET service.
+dotnetEnv:
+  OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+  # Empty: telemetry export off.
+  OTEL_EXPORTER_OTLP_ENDPOINT: ""
+
+keda:
+  # Needs the KEDA operator. Replaces the HPA of services with a `keda` block.
+  enabled: false
+  # Tatkal pre-scaling: start before the 10:00 opening, end after the 11:00 one.
+  prescale:
+    timezone: Asia/Kolkata
+    start: "50 9 * * *"
+    end: "40 11 * * *"
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: ""
+  # The ALB sends API traffic to the gateway; the SPA is served by CloudFront.
+  service: gateway
+  path: /api
+
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile: { type: RuntimeDefault }
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: { drop: [ALL] }
+
+services:
+  gateway:
+    replicas: 2
+    env:
+      # Load tests raise this; real traffic keeps the default.
+      RateLimiting__AuthPerMinutePerIp: "20"
+    secretEnv:
+      WaitingRoom__PassSecret: admission-pass-secret
+    resources:
+      requests: { cpu: 100m, memory: 128Mi }
+      limits: { memory: 384Mi }
+    autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 10, targetCPU: 70 }
+    keda: { prescaleReplicas: 6 }
+
+  identity:
+    replicas: 2
+    migrate: [migrate]
+    secretEnv:
+      ConnectionStrings__Postgres: identity-db
+    resources:
+      requests: { cpu: 100m, memory: 160Mi }
+      limits: { memory: 512Mi }
+    autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 6, targetCPU: 70 }
+
+  catalog:
+    replicas: 2
+    migrate: [migrate, --seed]
+    secretEnv:
+      ConnectionStrings__Postgres: catalog-db
+    resources:
+      requests: { cpu: 100m, memory: 160Mi }
+      limits: { memory: 512Mi }
+    autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 6, targetCPU: 70 }
+
+  booking:
+    replicas: 3
+    migrate: [migrate]
+    secretEnv:
+      ConnectionStrings__Postgres: booking-db
+      ConnectionStrings__RabbitMq: rabbitmq
+    resources:
+      requests: { cpu: 200m, memory: 192Mi }
+      limits: { memory: 768Mi }
+    autoscaling: { enabled: true, minReplicas: 3, maxReplicas: 30, targetCPU: 65 }
+    keda: { prescaleReplicas: 12 }
+
+  # Hold expiry, waitlist promotion, charting. Fixed size: the jobs are idempotent and SKIP LOCKED.
+  booking-worker:
+    replicas: 2
+    service: false
+    secretEnv:
+      ConnectionStrings__Postgres: booking-worker-db
+      ConnectionStrings__RabbitMq: rabbitmq
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+      limits: { memory: 384Mi }
+
+  payment:
+    replicas: 2
+    migrate: [migrate]
+    env:
+      # The mock provider calls back through the public gateway, as a real one would.
+      PaymentGateway__WebhookUrl: http://gateway:8080/api/payments/webhook
+    secretEnv:
+      ConnectionStrings__Postgres: payment-db
+      ConnectionStrings__RabbitMq: rabbitmq
+      PaymentGateway__WebhookSecret: payment-webhook-secret
+    resources:
+      requests: { cpu: 100m, memory: 160Mi }
+      limits: { memory: 512Mi }
+    autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 8, targetCPU: 70 }
+
+  notification:
+    replicas: 1
+    service: false
+    env:
+      Email__Host: mailpit
+      Email__Port: "1025"
+    secretEnv:
+      ConnectionStrings__RabbitMq: rabbitmq
+      ConnectionStrings__Valkey: valkey
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+      limits: { memory: 384Mi }
+    # Scales on email backlog (KEDA), not CPU.
+    keda:
+      queueLength: 50
+      maxReplicas: 5
+      queues: [notification-booking-confirmed, notification-booking-cancelled, notification-booking-status-changed, notification-payment-refunded]
+
+  waitingroom:
+    replicas: 2
+    secretEnv:
+      ConnectionStrings__Valkey: valkey
+      WaitingRoom__PassSecret: admission-pass-secret
+    resources:
+      requests: { cpu: 100m, memory: 128Mi }
+      limits: { memory: 384Mi }
+    autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 10, targetCPU: 70 }
+    keda: { prescaleReplicas: 6 }
+
+  web:
+    dotnet: false
+    replicas: 2
+    healthPath: /
+    # nginx renders its config at start, so conf.d must be writable.
+    writablePaths: [/etc/nginx/conf.d]
+    serviceType: ClusterIP
+    resources:
+      requests: { cpu: 20m, memory: 32Mi }
+      limits: { memory: 128Mi }

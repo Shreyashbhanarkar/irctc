@@ -1,0 +1,46 @@
+{{- /* Schema migrations run before every install/upgrade, never on app start-up. */}}
+{{- range $name, $svc := .Values.services }}
+{{- if and (ne $svc.enabled false) $svc.migrate }}
+{{- $ctx := dict "root" $ "name" $name "svc" $svc }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}-migrate
+  labels:
+    {{- include "railbook.labels" $ | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 6
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        {{- include "railbook.labels" $ | nindent 8 }}
+        app.kubernetes.io/name: {{ $name }}-migrate
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml $.Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: migrate
+          image: {{ include "railbook.image" $ctx }}
+          imagePullPolicy: {{ $.Values.global.image.pullPolicy }}
+          args: {{ toJson $svc.migrate }}
+          env:
+            {{- include "railbook.env" $ctx | nindent 12 }}
+          resources:
+            {{- toYaml $svc.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml $.Values.containerSecurityContext | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
+{{- end }}
+{{- end }}
