@@ -22,6 +22,7 @@ env:
   TF_DIR: deploy/terraform/envs/dev
   TF_IN_AUTOMATION: "true"
   TF_INPUT: "false"
+  TF_VAR_github_repository: ${{ github.repository }}
 
 jobs:
   destroy:
@@ -70,5 +71,5 @@ jobs:
       - name: terraform destroy
         working-directory: ${{ env.TF_DIR }}
         run: |
-          terraform init -lock-timeout=5m
+          terraform init -lock-timeout=5m -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
           terraform destroy -auto-approve -lock-timeout=5m

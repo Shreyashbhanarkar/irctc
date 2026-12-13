@@ -1,0 +1,16 @@
+# Local-only credentials. On AWS these services are managed (Terraform) and
+# their credentials live in Secrets Manager.
+postgres:
+  image: postgres:17-alpine
+  password: railbook_local
+  storage: 2Gi
+valkey:
+  image: valkey/valkey:8-alpine
+rabbitmq:
+  image: rabbitmq:4-management-alpine
+  user: railbook
+  password: railbook_local
+mailpit:
+  image: axllent/mailpit:latest
+  # Inbox UI on the kind node (mapped to the host in deploy/kind/cluster.yaml).
+  nodePort: 30025

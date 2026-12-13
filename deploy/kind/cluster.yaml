@@ -1,0 +1,13 @@
+# Local Kubernetes for the Helm chart (phase 7). Host ports avoid the compose stack's.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: railbook
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - containerPort: 30080 # web (SPA + /api)
+        hostPort: 8081
+      - containerPort: 30025 # Mailpit inbox
+        hostPort: 8026
+  - role: worker
+  - role: worker

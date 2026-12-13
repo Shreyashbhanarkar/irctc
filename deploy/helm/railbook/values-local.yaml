@@ -1,0 +1,58 @@
+# kind (deploy/kind). Images are built by compose and loaded into the nodes.
+global:
+  image:
+    registry: railbook
+    tag: local
+    pullPolicy: Never
+  environment: local
+  aspnetEnvironment: Development
+
+# Local-only credentials for the railbook-infra chart's Postgres/RabbitMQ/Valkey.
+secrets:
+  create: true
+  values:
+    identity-db: Host=postgres;Database=railbook;Username=identity_svc;Password=identity_local_pw
+    catalog-db: Host=postgres;Database=railbook;Username=catalog_svc;Password=catalog_local_pw
+    booking-db: Host=postgres;Database=railbook;Username=booking_svc;Password=booking_local_pw;Maximum Pool Size=50
+    booking-worker-db: Host=postgres;Database=railbook;Username=booking_svc;Password=booking_local_pw;Maximum Pool Size=10
+    payment-db: Host=postgres;Database=railbook;Username=payment_svc;Password=payment_local_pw
+    # Fully qualified: the KEDA operator reads it from another namespace.
+    rabbitmq: amqp://railbook:railbook_local@rabbitmq.railbook.svc.cluster.local:5672
+    valkey: valkey:6379,abortConnect=false
+    payment-webhook-secret: local-webhook-secret
+    admission-pass-secret: local-admission-secret
+
+keda:
+  enabled: true
+
+# One replica each, still autoscaled, so the whole app fits on a laptop.
+services:
+  gateway:
+    replicas: 1
+    autoscaling: { minReplicas: 1, maxReplicas: 3 }
+    keda: { prescaleReplicas: 2 }
+  identity:
+    replicas: 1
+    autoscaling: { minReplicas: 1, maxReplicas: 2 }
+  catalog:
+    replicas: 1
+    autoscaling: { minReplicas: 1, maxReplicas: 2 }
+  booking:
+    replicas: 1
+    autoscaling: { minReplicas: 1, maxReplicas: 4 }
+    keda: { prescaleReplicas: 2 }
+  booking-worker:
+    replicas: 1
+  payment:
+    replicas: 1
+    autoscaling: { minReplicas: 1, maxReplicas: 2 }
+  notification:
+    keda: { maxReplicas: 2 }
+  waitingroom:
+    replicas: 1
+    autoscaling: { minReplicas: 1, maxReplicas: 3 }
+    keda: { prescaleReplicas: 2 }
+  web:
+    replicas: 1
+    serviceType: NodePort
+    nodePort: 30080

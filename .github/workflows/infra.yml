@@ -20,6 +20,7 @@ env:
   TF_ROOT: deploy/terraform/envs
   TF_IN_AUTOMATION: "true"
   TF_INPUT: "false"
+  TF_VAR_github_repository: ${{ github.repository }}
   AWS_REGION: ${{ vars.AWS_REGION }}
 
 jobs:
@@ -67,7 +68,7 @@ jobs:
         id: plan
         working-directory: ${{ env.TF_ROOT }}/${{ matrix.env }}
         run: |
-          terraform init -lock-timeout=5m
+          terraform init -lock-timeout=5m -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
           set +e
           terraform plan -lock=false -no-color -detailed-exitcode -out=tfplan > plan.txt 2>&1
           code=$?
@@ -146,6 +147,6 @@ jobs:
       - if: steps.ready.outputs.ok == 'true'
         working-directory: ${{ env.TF_ROOT }}/${{ matrix.env }}
         run: |
-          terraform init -lock-timeout=5m
+          terraform init -lock-timeout=5m -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
           terraform plan -lock-timeout=5m -out=tfplan
           terraform apply -lock-timeout=5m tfplan

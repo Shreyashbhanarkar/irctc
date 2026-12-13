@@ -46,9 +46,14 @@ public static class ServiceDefaults
         builder.Services.ConfigureHttpClientDefaults(http => http.AddStandardResilienceHandler());
 
         // Behind the AWS ALB / ingress: trust X-Forwarded-* from the cluster network.
+        // ForwardedHeaders:ForwardLimit is the number of proxies in front of the service
+        // (1 locally; 2 on AWS: CloudFront then the ALB). The client IP is read that many
+        // hops from the right of X-Forwarded-For, so a client can't spoof it.
+        var forwardLimit = builder.Configuration.GetValue("ForwardedHeaders:ForwardLimit", 1);
         builder.Services.Configure<ForwardedHeadersOptions>(options =>
         {
             options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+            options.ForwardLimit = forwardLimit;
             options.KnownIPNetworks.Clear();
             options.KnownProxies.Clear();
         });

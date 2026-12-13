@@ -1,0 +1,8 @@
+RailBook {{ .Chart.AppVersion }} ({{ .Values.global.environment }}) is installed in namespace {{ .Release.Namespace }}.
+
+  kubectl get pods -n {{ .Release.Namespace }}
+{{- if eq .Values.global.environment "local" }}
+
+  App:   http://localhost:8081
+  Inbox: http://localhost:8026
+{{- end }}

@@ -1,0 +1,7 @@
+global:
+  environment: prod
+
+externalSecrets:
+  remoteKey: railbook/prod/app
+
+# Chart defaults are the prod sizing (values.yaml); pre-scaling for Tatkal is on.

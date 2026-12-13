@@ -1,0 +1,6 @@
+apiVersion: v2
+name: railbook-infra
+description: Local stand-ins for the managed services RailBook uses on AWS (RDS, ElastiCache, Amazon MQ, SES). For kind only.
+type: application
+version: 0.1.0
+appVersion: "local"

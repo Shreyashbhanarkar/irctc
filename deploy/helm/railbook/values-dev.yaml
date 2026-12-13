@@ -1,0 +1,25 @@
+global:
+  environment: dev
+
+externalSecrets:
+  remoteKey: railbook/dev/app
+
+# Small and cheap; still more than one gateway/booking pod to exercise PDBs.
+services:
+  gateway:
+    autoscaling: { minReplicas: 2, maxReplicas: 4 }
+    keda: { prescaleReplicas: 3 }
+  identity:
+    autoscaling: { minReplicas: 1, maxReplicas: 2 }
+  catalog:
+    autoscaling: { minReplicas: 1, maxReplicas: 2 }
+  booking:
+    autoscaling: { minReplicas: 2, maxReplicas: 6 }
+    keda: { prescaleReplicas: 3 }
+  booking-worker:
+    replicas: 1
+  payment:
+    autoscaling: { minReplicas: 1, maxReplicas: 2 }
+  waitingroom:
+    autoscaling: { minReplicas: 1, maxReplicas: 3 }
+    keda: { prescaleReplicas: 2 }
