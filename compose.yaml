@@ -210,6 +210,9 @@ services:
       <<: [*dotnet-env, *waiting-room-env]
       # Load tests sign up many users from one IP.
       RateLimiting__AuthPerMinutePerIp: ${AUTH_PER_MINUTE_PER_IP:-20}
+      # ...and browse from one IP, so the per-client bucket can be raised for them.
+      RateLimiting__RequestsPerSecondPerClient: ${RPS_PER_CLIENT:-10}
+      RateLimiting__BurstPerClient: ${BURST_PER_CLIENT:-20}
     ports: ["8080:8080"]
     depends_on:
       identity: { condition: service_started }

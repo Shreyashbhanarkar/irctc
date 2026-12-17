@@ -37,8 +37,12 @@ builder.Services.AddRateLimiter(options =>
     };
 
     // Per-client token bucket: authenticated users by user id, anonymous by IP.
+    // Payment webhooks are signed and all arrive from the provider's few addresses,
+    // so a per-client bucket would throttle every customer's payment at once.
     options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(ctx =>
-        RateLimitPartition.GetTokenBucketLimiter(ClientKey.For(ctx), _ => new TokenBucketRateLimiterOptions
+        ctx.Request.Path.StartsWithSegments("/api/payments/webhook", StringComparison.OrdinalIgnoreCase)
+        ? RateLimitPartition.GetNoLimiter("webhook")
+        : RateLimitPartition.GetTokenBucketLimiter(ClientKey.For(ctx), _ => new TokenBucketRateLimiterOptions
         {
             TokenLimit = rateLimits.BurstPerClient,
             TokensPerPeriod = rateLimits.RequestsPerSecondPerClient,

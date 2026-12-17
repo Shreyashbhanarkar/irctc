@@ -45,7 +45,7 @@ public static class QueueEndpoints
             WaitingRoomSchedule.NextOpening(options.Value, now), options.Value.AdmitPerSecond);
     }
 
-    private static async Task<QueueResponse> Join(QueueStore store, IOptionsSnapshot<WaitingRoomOptions> options, TimeProvider clock, HttpContext http)
+    private static async Task<QueueResponse> Join(QueueStore store, WaitingRoomMetrics metrics, IOptionsSnapshot<WaitingRoomOptions> options, TimeProvider clock, HttpContext http)
     {
         var now = clock.GetUtcNow();
         var window = WaitingRoomSchedule.Active(options.Value, now);
@@ -55,6 +55,7 @@ public static class QueueEndpoints
         }
 
         var userId = http.User.UserId();
+        metrics.Joined();
         return Describe(await store.JoinAsync(window.Id, userId), window, userId, options.Value, now);
     }
 

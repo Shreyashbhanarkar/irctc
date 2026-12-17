@@ -18,6 +18,7 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<IConnectionMultiplexer>(_ => ConnectionMultiplexer.Connect(
     builder.Configuration.GetConnectionString("Valkey") ?? throw new InvalidOperationException("ConnectionStrings:Valkey is not configured.")));
 builder.Services.AddSingleton<QueueStore>();
+builder.Services.AddSingleton<WaitingRoomMetrics>();
 builder.Services.AddHostedService<AdmissionTicker>();
 
 var app = builder.Build();

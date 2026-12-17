@@ -112,7 +112,7 @@ Proven by `ConcurrencyTests`: 500 parallel requests for 72 berths sell exactly 7
 - An admitted user gets an **admission pass**: `HMAC-SHA256(userId | windowId | expiry)`, 10 minutes. The gateway checks it statelessly on `POST /api/bookings` (route metadata `Admission: required`) only while a window is open, and rejects with `403 admission_required` otherwise. No lookups on the hot path.
 - UI: the booking page sends users to `/queue` when the room is open; the queue screen polls at the interval the server returns (5 s, 2 s near the front), shows position, ETA = time-to-opening + position / K, and returns to the booking form on admission.
 - Bots: gateway token bucket per account (or per IP when anonymous), plus sliding-window limits per route: sign-in/sign-up per IP, booking creation per account, queue joins per account.
-- `tests/load/waiting-room.js` (k6) checks no 5xx, every user admitted, and FIFO (people-ahead never grows). Local run, 300 VUs at K=50: 0 failures, 0 out of order, position poll p95 123 ms. The 50k-user run is part of phase 9 against EKS.
+- `loadtest/waiting-room.js` (k6) checks no 5xx, every user admitted, and FIFO (people-ahead never grows). Local run, 300 VUs at K=50: 0 failures, 0 out of order, position poll p95 123 ms. The 50k-user run is part of phase 9 against EKS.
 
 ### 3.3 Hold expiry & waitlist
 - Hold is `hold_expires_at` on the booking row (10 min). The `booking-worker` locks `status='PENDING_PAYMENT' AND hold_expires_at <= now` rows with `FOR UPDATE SKIP LOCKED`, frees their bits and promotes the queue in the same transaction. The API process runs no background jobs.
@@ -240,7 +240,7 @@ How it is held to that (phase 5):
   /kind                  cluster config + up.sh
   /tools                 kind/kubectl/helm toolbox image
   /terraform             modules: vpc, eks, rds, redis, mq, ecr, cdn
-/loadtest                k6 scripts
+/loadtest                k6 scripts (smoke, search, tatkal, waiting-room)
 /.github/workflows
 ```
 
@@ -338,7 +338,7 @@ Each phase ends with something runnable and committed.
 | **6. Waiting room + rate limits** ✅ | Queue service, gateway admission, UI queue screen | k6: 50k virtual users at 10:00, no 5xx, fair FIFO admission |
 | **7. Kubernetes** ✅ | Helm chart, run on local kind cluster, HPA/KEDA, migrations Job | `helm install` on kind → working app |
 | **8. AWS + CD** (written and validated; needs an AWS account to apply) | Terraform, OIDC roles, `build-images`, `deploy`, `web-deploy`, `infra`, `teardown` workflows, External Secrets, WAF | Merge to `main` auto-deploys to dev; tag deploys to prod after approval; failed smoke test auto-rolls back |
-| **9. Observability + load test on AWS** | Dashboards, alerts, k6 run against EKS, tuning report | Documented RPS / p95 / scaling behaviour |
+| **9. Observability + load test on AWS** ✅ locally (EKS run pending an AWS account) | OTel collector → Prometheus/Loki/Tempo/Grafana (`deploy/observability`), RailBook dashboard + alert rules, business metrics, k6 `smoke`/`search`/`tatkal`, `docs/performance.md` | Documented RPS / p95 / scaling behaviour |
 
 ---
 

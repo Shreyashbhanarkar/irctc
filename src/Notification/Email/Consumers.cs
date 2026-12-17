@@ -1,3 +1,4 @@
+using System.Diagnostics.Metrics;
 using MassTransit;
 using RailBook.Messaging.Contracts;
 using StackExchange.Redis;
@@ -26,6 +27,10 @@ internal sealed class ValkeySentLog(IConnectionMultiplexer valkey) : ISentLog
 /// </summary>
 public sealed partial class Mailer(IEmailSender sender, ISentLog sent, ILogger<Mailer> logger)
 {
+    private static readonly Meter Meter = new("RailBook.Notification");
+    private static readonly Counter<long> Emails = Meter.CreateCounter<long>(
+        "railbook.notification.emails", "{email}", "Emails handled, by kind and outcome (sent, duplicate, failed).");
+
     public async Task SendOnceAsync(string key, EmailMessage message, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(message.ToAddress))
@@ -33,11 +38,22 @@ public sealed partial class Mailer(IEmailSender sender, ISentLog sent, ILogger<M
             LogNoAddress(logger, key);
             return;
         }
+        var kind = new KeyValuePair<string, object?>("kind", key.Split(':')[0]);
         if (await sent.WasSentAsync(key))
         {
+            Emails.Add(1, kind, new("outcome", "duplicate"));
             return;
         }
-        await sender.SendAsync(message, ct);
+        try
+        {
+            await sender.SendAsync(message, ct);
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            Emails.Add(1, kind, new("outcome", "failed"));
+            throw; // the bus retries and eventually dead-letters
+        }
+        Emails.Add(1, kind, new("outcome", "sent"));
         await sent.MarkSentAsync(key);
         LogSent(logger, message.Subject);
     }

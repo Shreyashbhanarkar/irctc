@@ -29,9 +29,14 @@ public sealed partial class BookingService(
     IPublishEndpoint publish,
     IOptions<BookingOptions> options,
     TimeProvider clock,
+    BookingMetrics metrics,
     ILogger<BookingService> logger)
 {
     private const int MaxAttempts = 3;
+    private const string ChartReason = "Still waitlisted when the reservation chart was prepared; refunded in full.";
+
+    // Promotions made by the open queue transaction; counted only once it commits.
+    private int _promotedInTransaction;
 
     public async Task<AvailabilityResponse> AvailabilityAsync(string train, DateOnly date, string from, string to, string travelClass, CancellationToken ct)
     {
@@ -99,6 +104,7 @@ public sealed partial class BookingService(
                 await tx.DisposeAsync(); // rolls back the partial claim
                 if (request.OnlyIfConfirmed || !Quotas.HasWaitlist(request.Quota))
                 {
+                    metrics.Regret(request.Quota, quote.TravelClass);
                     throw NotAvailable(request, quote);
                 }
                 (tx, seats, places) = await ClaimWithQueueAsync(journeyId, quote, request, mask, groups, ct);
@@ -111,6 +117,7 @@ public sealed partial class BookingService(
                 db.Bookings.Add(booking);
                 await db.SaveChangesAsync(ct);
                 await tx.CommitAsync(ct);
+                metrics.Created(booking);
                 LogBooked(logger, booking.Pnr, booking.TrainNumber, quote.RunDate, booking.Passengers.Count);
                 return new BookingResult(booking, false);
             }
@@ -296,6 +303,7 @@ public sealed partial class BookingService(
         if (confirmed == 1)
         {
             await publish.Publish(Ticket(booking), ct);
+            metrics.Closed("paid");
             LogConfirmed(logger, booking.Pnr);
             return;
         }
@@ -336,6 +344,7 @@ public sealed partial class BookingService(
     {
         var booking = await GetAsync(pnr, ownerId, ct);
         var released = await CloseHeldAsync([booking.Id], BookingStatus.Released, null, ct);
+        metrics.Closed("released", released.Count);
         if (released.Count == 0)
         {
             throw AppException.Conflict("not_pending", booking.Status == BookingStatus.Confirmed
@@ -356,7 +365,13 @@ public sealed partial class BookingService(
             .Take(batchSize)
             .ToListAsync(ct);
 
-        return due.Count == 0 ? 0 : (await CloseHeldAsync(due, BookingStatus.Expired, now, ct)).Count;
+        if (due.Count == 0)
+        {
+            return 0;
+        }
+        var expired = (await CloseHeldAsync(due, BookingStatus.Expired, now, ct)).Count;
+        metrics.Closed("expired", expired);
+        return expired;
     }
 
     /// <summary>
@@ -466,6 +481,7 @@ public sealed partial class BookingService(
             }
             LogPromoted(logger, moves, journeyId, travelClass);
         }
+        _promotedInTransaction += moves;
         return moves;
     }
 
@@ -524,7 +540,7 @@ public sealed partial class BookingService(
         foreach (var booking in due)
         {
             var waitlisted = booking.Passengers.Where(p => p.Status == PassengerStatus.Waitlisted).Select(p => p.Index).ToList();
-            await CancelPassengersAsync(booking, waitlisted, "Still waitlisted when the reservation chart was prepared; refunded in full.",
+            await CancelPassengersAsync(booking, waitlisted, ChartReason,
                 CancellationRules.ChartRefund, ct);
         }
         return due.Count;
@@ -566,7 +582,7 @@ public sealed partial class BookingService(
         Func<Reservation, IReadOnlyCollection<Passenger>, CancellationQuote> price, CancellationToken ct)
     {
         var now = clock.GetUtcNow();
-        await InQueueTransactionAsync([(booking.JourneyId, booking.TravelClass)], async tx =>
+        var cancelled = await InQueueTransactionAsync([(booking.JourneyId, booking.TravelClass)], async tx =>
         {
             // Re-read under a row lock: a concurrent cancellation of the same passengers must lose.
             await db.Database.ExecuteSqlAsync($"SELECT 1 FROM booking.bookings WHERE id = {booking.Id} FOR UPDATE", ct);
@@ -606,8 +622,9 @@ public sealed partial class BookingService(
 
             await PromoteAsync(tx, fresh.JourneyId, fresh.TravelClass, ct);
             LogCancelled(logger, fresh.Pnr, cancellation.Passengers.Length, quote.Refund);
-            return 0;
+            return cancellation.Passengers.Length;
         }, ct);
+        metrics.Cancelled(cancelled, reason == ChartReason ? "chart" : "customer");
     }
 
     private async Task<List<(Guid JourneyId, string TravelClass)>> QueuesOfAsync(IReadOnlyList<Guid> ids, CancellationToken ct) =>
@@ -630,6 +647,7 @@ public sealed partial class BookingService(
         for (var attempt = 1; ; attempt++)
         {
             await using var tx = await db.Database.BeginTransactionAsync(ct);
+            _promotedInTransaction = 0;
             try
             {
                 foreach (var (journeyId, travelClass) in queues)
@@ -639,6 +657,7 @@ public sealed partial class BookingService(
                 var result = await work(tx);
                 await db.SaveChangesAsync(ct); // outbox messages and new rows
                 await tx.CommitAsync(ct);
+                metrics.Promoted(_promotedInTransaction);
                 return result;
             }
             catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.DeadlockDetected && attempt < MaxAttempts)

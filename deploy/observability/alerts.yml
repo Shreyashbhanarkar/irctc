@@ -1,0 +1,52 @@
+groups:
+  - name: railbook
+    rules:
+      - alert: HighErrorRate
+        expr: |
+          sum by (job) (rate(http_server_request_duration_seconds_count{http_response_status_code=~"5.."}[5m]))
+            / sum by (job) (rate(http_server_request_duration_seconds_count[5m])) > 0.02
+        for: 5m
+        labels: { severity: page }
+        annotations: { summary: "{{ $labels.job }}: more than 2% of requests fail with 5xx" }
+      - alert: SlowRequests
+        expr: |
+          histogram_quantile(0.95, sum by (job, le) (rate(http_server_request_duration_seconds_bucket[5m]))) > 1
+        for: 10m
+        labels: { severity: ticket }
+        annotations: { summary: "{{ $labels.job }}: p95 latency above 1s" }
+      - alert: ServiceStoppedReporting
+        expr: count by (job) (target_info offset 10m) unless count by (job) (target_info)
+        for: 5m
+        labels: { severity: page }
+        annotations: { summary: "{{ $labels.job }} has sent no telemetry for 5 minutes" }
+      - alert: HoldsExpiring
+        expr: |
+          sum(rate(railbook_bookings_closed_total{outcome="expired"}[15m]))
+            / sum(rate(railbook_bookings_created_total[15m])) > 0.5
+        for: 15m
+        labels: { severity: ticket }
+        annotations: { summary: "Over half of held bookings expire unpaid; check the payment path" }
+      - alert: PaymentFailures
+        expr: sum(rate(railbook_payments_total{outcome="failed"}[10m])) / sum(rate(railbook_payments_total[10m])) > 0.2
+        for: 10m
+        labels: { severity: page }
+        annotations: { summary: "More than 20% of payments fail" }
+      - alert: EmailFailures
+        expr: sum(increase(railbook_notification_emails_total{outcome="failed"}[10m])) > 0
+        labels: { severity: ticket }
+        annotations: { summary: "Emails are failing to send" }
+      - alert: WaitingRoomStalled
+        # The 5-minute lead-in queues people without admitting anyone, hence 6m.
+        expr: max(railbook_waitingroom_waiting) > 0 and sum(rate(railbook_waitingroom_admitted_total[2m])) == 0
+        for: 6m
+        labels: { severity: page }
+        annotations: { summary: "People are queued but nobody is being admitted" }
+      - alert: DeadLetters
+        expr: sum(rabbitmq_detailed_queue_messages{queue=~".*_error"}) > 0
+        labels: { severity: ticket }
+        annotations: { summary: "Messages in RabbitMQ error queues" }
+      - alert: QueueBacklog
+        expr: sum(rabbitmq_detailed_queue_messages_ready{queue!~".*_error"}) > 1000
+        for: 10m
+        labels: { severity: ticket }
+        annotations: { summary: "RabbitMQ consumers are falling behind" }
