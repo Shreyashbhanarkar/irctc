@@ -6,7 +6,7 @@
 // ticket order (checked from the server's own ticket/position numbers).
 //
 //   docker run --rm -i --network host -e BASE_URL=http://localhost:3000 -e VUS=200 \
-//     grafana/k6 run - < tests/load/waiting-room.js
+//     grafana/k6 run - < loadtest/waiting-room.js
 //
 // Start the stack with WAITING_ROOM_ALWAYS_ON=true (and AUTH_PER_MINUTE_PER_IP
 // high enough for setup) so the room is open outside the real Tatkal windows.

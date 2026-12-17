@@ -9,6 +9,7 @@ namespace RailBook.WaitingRoom.Queue;
 /// </summary>
 public sealed partial class AdmissionTicker(
     QueueStore store,
+    WaitingRoomMetrics metrics,
     IOptionsMonitor<WaitingRoomOptions> options,
     TimeProvider clock,
     ILogger<AdmissionTicker> logger) : BackgroundService
@@ -35,16 +36,26 @@ public sealed partial class AdmissionTicker(
         var now = clock.GetUtcNow();
         var window = WaitingRoomSchedule.Active(current, now);
         // Early arrivals queue during the lead-in; nobody is let through before the opening.
-        if (window is null || now < window.OpensAt)
+        if (window is null)
         {
+            metrics.Depth(0, 0);
+            return 0;
+        }
+        if (now < window.OpensAt)
+        {
+            var (issuedEarly, _) = await store.CountsAsync(window.Id);
+            metrics.Depth(issuedEarly, 0);
             return 0;
         }
 
         var moved = await store.AdmitAsync(window.Id, now.ToUnixTimeSeconds(), current.AdmitPerSecond);
         if (moved > 0)
         {
+            metrics.Admitted(moved);
             LogAdmitted(logger, moved, window.Id);
         }
+        var (issued, admitted) = await store.CountsAsync(window.Id);
+        metrics.Depth(issued, admitted);
         return moved;
     }
 

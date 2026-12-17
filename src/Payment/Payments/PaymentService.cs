@@ -1,3 +1,4 @@
+using System.Diagnostics.Metrics;
 using MassTransit;
 using Microsoft.EntityFrameworkCore;
 using RailBook.BuildingBlocks.Errors;
@@ -16,6 +17,12 @@ public sealed partial class PaymentService(
     ILogger<PaymentService> logger)
 {
     private const string HeldStatus = "PENDING_PAYMENT";
+
+    private static readonly Meter Meter = new("RailBook.Payment");
+    private static readonly Counter<long> Outcomes = Meter.CreateCounter<long>(
+        "railbook.payments", "{payment}", "Payments that reached a final gateway outcome (captured or failed).");
+    private static readonly Counter<double> Refunded = Meter.CreateCounter<double>(
+        "railbook.payments.refunded", "{INR}", "Money refunded.");
 
     /// <summary>
     /// Starts (or resumes) paying for a held booking. Asking twice while the
@@ -90,6 +97,7 @@ public sealed partial class PaymentService(
 
         var now = clock.GetUtcNow();
         await using var tx = await db.Database.BeginTransactionAsync(ct);
+        string? outcome = null; // set only when this webhook changed the payment
 
         switch (webhook.Event)
         {
@@ -107,17 +115,18 @@ public sealed partial class PaymentService(
                         .SetProperty(p => p.PaidAt, now), ct);
                 if (captured == 1)
                 {
+                    outcome = "captured";
                     await publish.Publish(new PaymentSucceeded(payment.Id, payment.BookingId, payment.Pnr, payment.Amount, webhook.TransactionId, now), ct);
                     LogCaptured(logger, payment.Pnr, payment.Amount);
                 }
                 break;
 
             case WebhookEvent.Failed:
-                await db.Payments
+                outcome = await db.Payments
                     .Where(p => p.Id == payment.Id && p.Status == PaymentStatus.Created)
                     .ExecuteUpdateAsync(s => s
                         .SetProperty(p => p.Status, PaymentStatus.Failed)
-                        .SetProperty(p => p.FailureReason, webhook.FailureReason ?? "Payment failed."), ct);
+                        .SetProperty(p => p.FailureReason, webhook.FailureReason ?? "Payment failed."), ct) == 1 ? "failed" : null;
                 break;
 
             default:
@@ -126,6 +135,10 @@ public sealed partial class PaymentService(
 
         await db.SaveChangesAsync(ct); // flushes the outbox message
         await tx.CommitAsync(ct);
+        if (outcome is not null)
+        {
+            Outcomes.Add(1, new KeyValuePair<string, object?>("outcome", outcome));
+        }
     }
 
     /// <summary>
@@ -167,6 +180,7 @@ public sealed partial class PaymentService(
 
         await publish.Publish(new PaymentRefunded(payment.Id, payment.Pnr, due, refundId, reason, payment.ContactName, payment.ContactEmail, cancellationId), ct);
         await db.SaveChangesAsync(ct);
+        Refunded.Add((double)due, new KeyValuePair<string, object?>("kind", cancellationId is null ? "unticketed" : "cancellation"));
         LogRefunded(logger, payment.Pnr, due, reason);
     }
 

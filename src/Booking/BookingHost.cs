@@ -21,6 +21,7 @@ public static class BookingHost
         builder.Services.Configure<InventoryOptions>(builder.Configuration.GetSection(InventoryOptions.Section));
         builder.Services.AddScoped<InventoryStore>();
         builder.Services.AddScoped<BookingService>();
+        builder.Services.AddSingleton<BookingMetrics>();
 
         builder.Services.AddHttpClient<ITrainCatalog, CatalogClient>(http =>
             http.BaseAddress = new Uri(builder.Configuration["Services:Catalog"]

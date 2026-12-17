@@ -77,6 +77,13 @@ public sealed class QueueStore(IConnectionMultiplexer valkey)
         return number.IsNull ? null : new QueueTicket((long)number, (long?)await admitted ?? 0, (long?)await issued ?? 0);
     }
 
+    /// <summary>Tickets issued and admitted so far in <paramref name="window"/>.</summary>
+    public async Task<(long Issued, long Admitted)> CountsAsync(string window)
+    {
+        var values = await Db.StringGetAsync([Key(window, "seq"), Key(window, "admitted")]);
+        return ((long?)values[0] ?? 0, (long?)values[1] ?? 0);
+    }
+
     /// <summary>Lets up to <paramref name="count"/> more people through for second <paramref name="epochSecond"/>. Returns how many moved, or -1 if that second was already handled.</summary>
     public async Task<long> AdmitAsync(string window, long epochSecond, int count) =>
         (long)await Db.ScriptEvaluateAsync(AdmitScript, new

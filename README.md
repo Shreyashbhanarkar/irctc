@@ -62,8 +62,24 @@ $env:WAITING_ROOM_ALWAYS_ON='true'; $env:AUTH_PER_MINUTE_PER_IP='100000'; docker
 ```
 
 ```powershell
-Get-Content tests/load/waiting-room.js | docker run --rm -i --add-host=host.docker.internal:host-gateway -e BASE_URL=http://host.docker.internal:3000 -e VUS=300 grafana/k6 run -
+Get-Content loadtest/waiting-room.js | docker run --rm -i --add-host=host.docker.internal:host-gateway -e BASE_URL=http://host.docker.internal:3000 -e VUS=300 grafana/k6 run -
 ```
+
+## Observability and load tests
+
+```powershell
+docker compose -f compose.yaml -f deploy/observability/compose.yaml up -d --build
+```
+
+Services export OTLP to a collector that feeds Prometheus (metrics, alert rules in `deploy/observability/alerts.yml`), Loki (logs) and Tempo (traces). Grafana at http://localhost:3001 opens on the **RailBook overview** dashboard: traffic, 5xx ratio and p95 per service, bookings by quota and status, hold outcomes, waiting-room depth and admission rate, payments, emails and RabbitMQ queues, plus recent warnings and errors. Without the overlay, telemetry goes to the Aspire dashboard (http://localhost:18888).
+
+k6 scenarios live in `loadtest/` (`smoke`, `search`, `tatkal`, `waiting-room`) and read `BASE_URL`, `VUS` and `DURATION`:
+
+```powershell
+docker run --rm -v "${PWD}/loadtest:/scripts" --add-host=host.docker.internal:host-gateway -e BASE_URL=http://host.docker.internal:3000 -e VUS=100 grafana/k6 run /scripts/search.js
+```
+
+Measured numbers and tuning notes: [docs/performance.md](docs/performance.md).
 
 ## Kubernetes (kind)
 
@@ -94,7 +110,7 @@ src/Notification     ticket, status-change, cancellation and refund emails (Rabb
 src/Messaging        event contracts + MassTransit/RabbitMQ setup with the EF Core outbox/inbox
 web/                 React (JavaScript) + Vite frontend, served by nginx
 tests/               xUnit v3 tests; integration tests use Testcontainers (Postgres, Valkey)
-tests/load           k6 load tests
+loadtest             k6 load tests (smoke, search, tatkal, waiting-room)
 deploy/docker        local container config
 deploy/helm          railbook chart (all services) + railbook-infra (local Postgres/Valkey/RabbitMQ/Mailpit)
 deploy/kind          local cluster config and bring-up script

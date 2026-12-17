@@ -1,0 +1,56 @@
+# Observability overlay: Prometheus + Loki + Tempo + Grafana behind an OTel collector.
+#   (paths are relative to the first file, the repo root)
+#   docker compose -f compose.yaml -f deploy/observability/compose.yaml up -d
+#   Grafana http://localhost:3001 (anonymous viewer)   Prometheus http://localhost:9090
+x-otel: &otel
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+
+services:
+  identity: { environment: *otel }
+  catalog: { environment: *otel }
+  booking: { environment: *otel }
+  booking-worker: { environment: *otel }
+  payment: { environment: *otel }
+  notification: { environment: *otel }
+  waitingroom: { environment: *otel }
+  gateway: { environment: *otel }
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.120.0
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes: ["./deploy/observability/collector.yaml:/etc/otelcol/config.yaml:ro"]
+    depends_on: [prometheus, loki, tempo]
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--web.enable-otlp-receiver", "--storage.tsdb.retention.time=7d"]
+    volumes:
+      - ./deploy/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/observability/alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports: ["9090:9090"]
+
+  loki:
+    image: grafana/loki:3.5.0
+    command: ["-config.file=/etc/loki/config.yaml"]
+    volumes: ["./deploy/observability/loki.yaml:/etc/loki/config.yaml:ro"]
+    tmpfs: ["/loki:mode=1777"]
+
+  tempo:
+    image: grafana/tempo:2.8.1
+    command: ["-config.file=/etc/tempo/config.yaml"]
+    volumes: ["./deploy/observability/tempo.yaml:/etc/tempo/config.yaml:ro"]
+    tmpfs: ["/var/tempo:mode=1777"]
+
+  grafana:
+    image: grafana/grafana:12.0.2
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/railbook.json
+    volumes:
+      - ./deploy/observability/grafana/datasources.yaml:/etc/grafana/provisioning/datasources/railbook.yaml:ro
+      - ./deploy/observability/grafana/dashboards.yaml:/etc/grafana/provisioning/dashboards/railbook.yaml:ro
+      - ./deploy/observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["3001:3000"]
+    depends_on: [prometheus, loki, tempo]
