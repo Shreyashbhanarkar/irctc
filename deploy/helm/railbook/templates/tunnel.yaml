@@ -1,0 +1,52 @@
+{{- /*
+Free HTTPS without a domain: a Cloudflare quick tunnel dials out from the
+cluster and serves the web service at a random https://*.trycloudflare.com
+address. The address changes every time the pod starts; read it from the
+pod log. Meant for demos only; production uses CloudFront with ACM.
+*/ -}}
+{{- if .Values.tunnel.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tunnel
+  labels:
+    {{- include "railbook.labels" . | nindent 4 }}
+    {{- include "railbook.selector" "tunnel" | nindent 4 }}
+spec:
+  # One replica: each pod gets its own random hostname.
+  replicas: 1
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels:
+      {{- include "railbook.selector" "tunnel" | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "railbook.labels" . | nindent 8 }}
+        {{- include "railbook.selector" "tunnel" | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+        runAsUser: 65532
+        runAsGroup: 65532
+      containers:
+        - name: cloudflared
+          image: {{ .Values.tunnel.image }}
+          args:
+            - tunnel
+            - --no-autoupdate
+            - --metrics
+            - 0.0.0.0:2000
+            - --url
+            - http://{{ .Values.tunnel.service }}:8080
+          ports:
+            - { name: metrics, containerPort: 2000 }
+          # No readiness probe on purpose: reaching Cloudflare must not
+          # block or roll back a helm --wait install of the app itself.
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          resources:
+            requests: { cpu: 20m, memory: 48Mi }
+            limits: { memory: 128Mi }
+{{- end }}

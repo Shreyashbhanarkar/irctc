@@ -122,7 +122,7 @@ jobs:
           aws eks update-kubeconfig --name "$EKS_CLUSTER" --region "$AWS_REGION"
           edge=()
           if [[ -z "$CF_ID" ]]; then
-            edge=(--set services.web.enabled=true --set targetGroupBinding.service=web)
+            edge=(--set services.web.enabled=true --set targetGroupBinding.service=web --set tunnel.enabled=true)
           fi
           helm upgrade --install "$RELEASE" "$CHART" \
             --namespace "$NAMESPACE" --create-namespace \
@@ -152,13 +152,43 @@ jobs:
           aws cloudfront create-invalidation --distribution-id "$CF_ID" --paths /index.html / >/dev/null
       - name: Smoke test
         run: deploy/scripts/smoke.sh "$APP_URL"
+      # Free HTTPS while CloudFront is off: the Cloudflare quick tunnel prints a
+      # random https://*.trycloudflare.com address. It changes on every start.
+      - name: HTTPS address
+        id: tunnel
+        if: env.CF_ID == ''
+        continue-on-error: true
+        run: |
+          kubectl -n "$NAMESPACE" rollout status deploy/tunnel --timeout 3m
+          url=""
+          for _ in $(seq 1 24); do
+            url=$(kubectl -n "$NAMESPACE" logs deploy/tunnel 2>/dev/null \
+              | grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' | tail -n1 || true)
+            [[ -n "$url" ]] && break
+            sleep 5
+          done
+          [[ -n "$url" ]] || { echo "::warning::Tunnel address not found in the cloudflared log"; exit 1; }
+          for _ in $(seq 1 24); do
+            curl -fsS -o /dev/null "$url/" && break
+            sleep 5
+          done
+          curl -fsS -o /dev/null "$url/api/stations?q=pune"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
       - if: always()
         name: Summary
+        env:
+          TUNNEL_URL: ${{ steps.tunnel.outputs.url }}
         run: |
           {
             echo "## RailBook dev is up"
             echo ""
-            echo "**App:** $APP_URL"
+            if [[ -n "$TUNNEL_URL" ]]; then
+              echo "**App (HTTPS):** $TUNNEL_URL"
+              echo ""
+              echo "Plain HTTP: $APP_URL. The HTTPS address is new on every start."
+            else
+              echo "**App:** $APP_URL"
+            fi
             echo ""
             echo "Images: \`$TAG\`. Run this workflow with **stop** when you are done to stop charges."
           } >> "$GITHUB_STEP_SUMMARY"

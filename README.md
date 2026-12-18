@@ -435,6 +435,8 @@ Terraform for dev and prod is in [deploy/terraform](deploy/terraform/README.md),
 
 **One-click start / stop:** GitHub → Actions → **Power (dev on AWS)** → Run workflow → `start` (about 20 minutes; the app URL is in the run summary) or `stop` (destroys everything except images and Terraform state, so idle cost is about $0). Until AWS verifies the account for CloudFront, dev runs with `cdn_enabled = false`: a public ALB serves the web pods directly over HTTP.
 
+**HTTPS without a domain:** while CloudFront is off, `start` also runs a [Cloudflare quick tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/) (`tunnel.enabled`, [tunnel.yaml](deploy/helm/railbook/templates/tunnel.yaml)). A cloudflared pod dials out through the NAT and serves the web service at a random `https://*.trycloudflare.com` address, which the run summary prints as **App (HTTPS)**. It is free and needs no domain or certificate, but the address changes on every start. For a fixed HTTPS URL, ask AWS Support to enable CloudFront on the account, then set `cdn_enabled = true` in `envs/dev` (CloudFront serves its default certificate on `*.cloudfront.net`).
+
 ---
 
 ## Repository layout
