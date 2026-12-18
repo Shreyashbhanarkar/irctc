@@ -193,3 +193,10 @@ services:
     resources:
       requests: { cpu: 20m, memory: 32Mi }
       limits: { memory: 128Mi }
+
+# Cloudflare quick tunnel: free HTTPS on a random trycloudflare.com address.
+# Used on AWS when CloudFront is off. See templates/tunnel.yaml.
+tunnel:
+  enabled: false
+  image: cloudflare/cloudflared:2026.12.2
+  service: web
