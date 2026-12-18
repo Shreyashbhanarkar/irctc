@@ -185,7 +185,7 @@ jobs:
           combos=("" "-f $chart/values-local.yaml")
           for env in dev prod; do
             # The target group ARN comes from Terraform at deploy time; any well-formed one will do here.
-            [[ -f $chart/values-aws.yaml && -f $chart/values-$env.yaml ]] && combos+=("-f $chart/values-aws.yaml -f $chart/values-$env.yaml --set targetGroupBinding.targetGroupARN=arn:aws:elasticloadbalancing:ap-southeast-2:000000000000:targetgroup/ci/0")
+            [[ -f $chart/values-aws.yaml && -f $chart/values-$env.yaml ]] && combos+=("-f $chart/values-aws.yaml -f $chart/values-$env.yaml --set targetGroupBinding.targetGroupARN=arn:aws:elasticloadbalancing:ap-south-1:000000000000:targetgroup/ci/0")
           done
           for combo in "${combos[@]}"; do
             echo "::group::helm $combo"
