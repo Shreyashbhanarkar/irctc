@@ -2,19 +2,23 @@ output "cluster_name" {
   value = module.eks.cluster_name
 }
 
+locals {
+  app_url = var.cdn_enabled ? "https://${aws_cloudfront_distribution.app[0].domain_name}" : "http://${aws_lb.gateway.dns_name}"
+}
+
 output "app_url" {
-  value = "https://${aws_cloudfront_distribution.app.domain_name}"
+  value = local.app_url
 }
 
 # Variables for this GitHub environment (Settings > Environments > dev|prod).
 output "github_environment_variables" {
   value = {
-    APP_URL                    = "https://${aws_cloudfront_distribution.app.domain_name}"
+    APP_URL                    = local.app_url
     AWS_ROLE_DEPLOY            = aws_iam_role.deploy.arn
     AWS_ROLE_WEB               = aws_iam_role.web.arn
     EKS_CLUSTER                = module.eks.cluster_name
     WEB_BUCKET                 = aws_s3_bucket.web.bucket
-    CLOUDFRONT_DISTRIBUTION_ID = aws_cloudfront_distribution.app.id
+    CLOUDFRONT_DISTRIBUTION_ID = var.cdn_enabled ? aws_cloudfront_distribution.app[0].id : ""
     ALB_TARGET_GROUP_ARN       = aws_lb_target_group.gateway.arn
     APP_SECRET_NAME            = aws_secretsmanager_secret.app.name
   }

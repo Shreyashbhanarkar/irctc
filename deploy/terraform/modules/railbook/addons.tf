@@ -45,8 +45,11 @@ resource "helm_release" "lb_controller" {
     { name = "region", value = var.region },
     { name = "vpcId", value = module.vpc.vpc_id },
     { name = "serviceAccount.name", value = "aws-load-balancer-controller" },
+    # Only TargetGroupBinding is used. The Service webhook would also intercept
+    # CoreDNS's Service and deadlock cluster bring-up while the controller is down.
+    { name = "enableServiceMutatorWebhook", value = "false" },
   ]
-  depends_on = [module.lb_controller_identity]
+  depends_on = [module.eks, module.lb_controller_identity]
 }
 
 resource "helm_release" "external_secrets" {
@@ -56,7 +59,7 @@ resource "helm_release" "external_secrets" {
   version          = "0.20.4"
   namespace        = "external-secrets"
   create_namespace = true
-  depends_on       = [module.external_secrets_identity]
+  depends_on       = [module.eks, module.external_secrets_identity]
 }
 
 resource "helm_release" "keda" {

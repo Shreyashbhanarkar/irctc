@@ -28,8 +28,12 @@ module "railbook" {
   db_allocated_storage   = 20
   db_deletion_protection = false
 
-  cache_node_type  = "cache.t4g.micro"
-  cache_replicas   = 0
-  mq_instance_type = "mq.t3.micro"
+  cache_node_type = "cache.t4g.micro"
+  cache_replicas  = 0
+  # RabbitMQ's smallest Amazon MQ size (mq.t3.micro is ActiveMQ-only).
+  mq_instance_type = "mq.m7g.medium"
   mq_cluster       = false
+
+  # CloudFront needs the account verified by AWS Support first; flip to true after.
+  cdn_enabled = false
 }
