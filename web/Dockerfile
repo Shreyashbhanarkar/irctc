@@ -10,6 +10,9 @@ RUN npm run build
 
 # Unprivileged nginx: runs as uid 101 and listens on 8080.
 FROM nginxinc/nginx-unprivileged:1.29-alpine AS runtime
+# The base tag lags Alpine security fixes; pick them up at build time.
+USER root
+RUN apk upgrade --no-cache
 # The entrypoint renders templates into conf.d and exports NGINX_LOCAL_RESOLVERS.
 ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1 \
     GATEWAY_HOST=gateway
