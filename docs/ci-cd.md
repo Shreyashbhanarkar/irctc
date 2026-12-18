@@ -16,7 +16,7 @@ Workflows **skip themselves** until the code they act on exists (no `RailBook.sl
 | `web-deploy.yml` | push to main (web/), tag, manual | Builds SPA → S3 (immutable assets, no-cache `index.html`) → CloudFront invalidation |
 | `infra.yml` | PR / push touching `deploy/terraform` | PR: plan dev + prod as PR comments. Main: apply dev → apply prod (approval) |
 | `loadtest.yml` | manual | k6 scenario against dev |
-| `teardown.yml` | manual (`destroy-dev`), optional nightly | Uninstalls app, then `terraform destroy` of dev |
+| `power.yml` | manual: **start** / **stop** | start: apply dev, build images, install app, upload SPA, smoke test (~30 min). stop: uninstall app and destroy dev (~15 min) |
 
 ## Release flow
 
@@ -45,7 +45,7 @@ Roll back: run **Deploy** manually with `environment=prod`, `image_tag=v1.3.2`.
 
 ## One-time setup (before phase 8)
 
-### 1. Bootstrap AWS (run once locally, not destroyed by teardown)
+### 1. Bootstrap AWS (run once locally, not destroyed by power.yml stop)
 `deploy/terraform/bootstrap/` creates resources shared by all environments:
 - S3 state bucket + DynamoDB lock table
 - ECR repositories `railbook/<service>` (scan on push, lifecycle: keep last 50 `sha-*`, keep all `v*`)

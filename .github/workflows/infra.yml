@@ -3,13 +3,11 @@ name: Infrastructure
 # Terraform layout: deploy/terraform/envs/<env>/ (root module per environment,
 # S3 backend + DynamoDB lock configured in each env's backend.tf).
 # PR    : plan dev + prod, post plans as a PR comment
-# main  : apply dev, then apply prod after "prod" environment approval
+# manual: apply dev, then prod after "prod" environment approval.
+#         Day to day, dev is started and stopped with power.yml instead.
 
 on:
   pull_request:
-    paths: ["deploy/terraform/**", ".github/workflows/infra.yml"]
-  push:
-    branches: [main]
     paths: ["deploy/terraform/**", ".github/workflows/infra.yml"]
   workflow_dispatch:
 
