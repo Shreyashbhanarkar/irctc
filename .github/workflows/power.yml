@@ -133,6 +133,11 @@ jobs:
             --set targetGroupBinding.targetGroupARN="$TG_ARN" \
             "${edge[@]}" \
             --rollback-on-failure --wait-for-jobs --timeout 20m
+          # The ExternalSecret is re-created on every upgrade, but pods only read
+          # it at start: restart the services whose settings live there.
+          kubectl -n "$NAMESPACE" rollout restart deploy/identity deploy/payment
+          kubectl -n "$NAMESPACE" rollout status deploy/identity --timeout 5m
+          kubectl -n "$NAMESPACE" rollout status deploy/payment --timeout 5m
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: env.CF_ID != ''
         with:
