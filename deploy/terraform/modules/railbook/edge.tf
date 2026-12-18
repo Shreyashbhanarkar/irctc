@@ -103,6 +103,8 @@ resource "aws_lb_listener_rule" "from_cloudfront" {
 
 resource "aws_s3_bucket" "web" {
   bucket = "${local.name}-web-${data.aws_caller_identity.current.account_id}"
+  # dev is destroyed between uses (power.yml); its SPA files must not block that.
+  force_destroy = var.environment != "prod"
 }
 
 data "aws_caller_identity" "current" {}

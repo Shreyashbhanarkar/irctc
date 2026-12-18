@@ -95,6 +95,8 @@ That builds the images, loads them into the nodes, installs metrics-server and K
 
 Terraform for dev and prod (VPC, EKS, RDS, ElastiCache, Amazon MQ, CloudFront + WAF, Secrets Manager, GitHub OIDC roles) is in [deploy/terraform](deploy/terraform/README.md), with the setup steps and costs. Deploys run from GitHub Actions; nothing is applied from a laptop after bootstrap.
 
+**Start / stop dev with one click:** GitHub → Actions → **Power (dev on AWS)** → Run workflow → `start` (about 30 min; the app URL is in the run summary) or `stop` (destroys everything except images and Terraform state, so idle cost is about $0).
+
 ## Layout
 
 ```

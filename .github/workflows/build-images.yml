@@ -21,12 +21,24 @@ on:
         description: "Rebuild every service (ignore change detection)"
         type: boolean
         default: false
+  # Called by power.yml so a fresh environment always has images for HEAD.
+  workflow_call:
+    inputs:
+      rebuild_all:
+        type: boolean
+        default: false
+    outputs:
+      tag:
+        description: "Image tag every service now has (sha-<commit>)"
+        value: ${{ jobs.plan.outputs.tag }}
+      registry:
+        value: ${{ jobs.plan.outputs.registry }}
 
 permissions:
   contents: read
 
 concurrency:
-  group: build-images-${{ github.ref }}
+  group: build-images-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: false
 
 env:

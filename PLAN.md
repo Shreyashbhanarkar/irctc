@@ -294,7 +294,7 @@ How it is held to that (phase 5):
 | `web-deploy.yml` | changes under `/web` | Build SPA → sync to S3 (hashed assets long-cache, `index.html` no-cache) → CloudFront invalidation of `/index.html` |
 | `infra.yml` | changes under `/deploy/terraform` | PR: `terraform plan` posted as PR comment. Merge: `terraform apply` for dev; prod apply needs manual approval. Remote state in S3 + DynamoDB lock |
 | `loadtest.yml` | manual (`workflow_dispatch`) | Runs k6 Tatkal scenario against dev from an in-cluster k6 Job, uploads results as artifact |
-| `teardown.yml` | manual + optional nightly schedule for dev | `terraform destroy` of the dev stack to control cost |
+| `power.yml` | manual start / stop | One-click dev environment: create and deploy everything, or destroy it to stop charges |
 
 ### Pipeline flow
 ```
