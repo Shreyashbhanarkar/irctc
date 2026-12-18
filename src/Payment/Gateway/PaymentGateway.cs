@@ -8,8 +8,8 @@ public sealed class GatewayOptions
 {
     public const string Section = "PaymentGateway";
 
-    /// <summary>Only "mock" exists today; a real provider plugs in behind <see cref="IPaymentGateway"/>.</summary>
-    public string Provider { get; set; } = "mock";
+    /// <summary>"auto" (Razorpay when its keys are set, else mock), "razorpay" or "mock".</summary>
+    public string Provider { get; set; } = "auto";
 
     /// <summary>Shared secret for webhook signatures. Must come from a secret store outside local development.</summary>
     public string WebhookSecret { get; set; } = "";

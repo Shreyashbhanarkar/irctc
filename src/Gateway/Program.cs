@@ -41,6 +41,7 @@ builder.Services.AddRateLimiter(options =>
     // so a per-client bucket would throttle every customer's payment at once.
     options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(ctx =>
         ctx.Request.Path.StartsWithSegments("/api/payments/webhook", StringComparison.OrdinalIgnoreCase)
+            || ctx.Request.Path.StartsWithSegments("/api/payments/razorpay/webhook", StringComparison.OrdinalIgnoreCase)
         ? RateLimitPartition.GetNoLimiter("webhook")
         : RateLimitPartition.GetTokenBucketLimiter(ClientKey.For(ctx), _ => new TokenBucketRateLimiterOptions
         {

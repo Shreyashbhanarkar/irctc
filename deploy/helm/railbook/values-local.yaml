@@ -21,6 +21,12 @@ secrets:
     valkey: valkey:6379,abortConnect=false
     payment-webhook-secret: local-webhook-secret
     admission-pass-secret: local-admission-secret
+    # Mock payments on kind; set Razorpay test keys here (or via --set) to try the real flow.
+    razorpay-key-id: ""
+    razorpay-key-secret: ""
+    razorpay-webhook-secret: ""
+    admin-email: admin@railbook.local
+    admin-password: Admin@12345
 
 keda:
   enabled: true

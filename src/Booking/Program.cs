@@ -25,6 +25,7 @@ app.UseAuthorization();
 
 app.MapDefaultEndpoints();
 app.MapBookingEndpoints();
+app.MapAdminEndpoints();
 
 await app.RunAsync();
 return 0;

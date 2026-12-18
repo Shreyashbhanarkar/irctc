@@ -27,17 +27,39 @@ builder.Services.AddHttpClient<IBookingClient, BookingClient>(http =>
     http.BaseAddress = new Uri(builder.Configuration["Services:Booking"]
         ?? throw new InvalidOperationException("Services:Booking is not configured.")));
 
+// Provider "auto" (the default) uses Razorpay when its keys are present and
+// the built-in mock otherwise, so local runs and tests need no account.
 var gateway = builder.Configuration.GetSection(GatewayOptions.Section).Get<GatewayOptions>() ?? new GatewayOptions();
-if (gateway.Provider != "mock")
+var razorpay = builder.Configuration.GetSection(RazorpayOptions.Section).Get<RazorpayOptions>() ?? new RazorpayOptions();
+builder.Services.Configure<RazorpayOptions>(builder.Configuration.GetSection(RazorpayOptions.Section));
+var providerName = gateway.Provider switch
 {
-    throw new InvalidOperationException($"Unknown payment provider '{gateway.Provider}'.");
-}
-if (!migrating && string.IsNullOrWhiteSpace(gateway.WebhookSecret))
+    "auto" => razorpay.IsConfigured ? PaymentProvider.Razorpay : PaymentProvider.Mock,
+    PaymentProvider.Mock or PaymentProvider.Razorpay => gateway.Provider,
+    _ => throw new InvalidOperationException($"Unknown payment provider '{gateway.Provider}'."),
+};
+
+if (providerName == PaymentProvider.Razorpay)
 {
-    throw new InvalidOperationException("PaymentGateway:WebhookSecret must be set.");
+    if (!razorpay.IsConfigured)
+    {
+        throw new InvalidOperationException("PaymentGateway:Razorpay:KeyId and KeySecret must be set.");
+    }
+    builder.Services.AddSingleton(new PaymentProvider(PaymentProvider.Razorpay, razorpay.KeyId, razorpay.Currency));
+    builder.Services.AddHttpClient<RazorpayGateway>(http => RazorpayGateway.Configure(http, razorpay));
+    builder.Services.AddScoped<IPaymentGateway>(sp => sp.GetRequiredService<RazorpayGateway>());
+    builder.Services.AddScoped<RazorpayCheckout>();
 }
-builder.Services.AddScoped<IPaymentGateway, MockPaymentGateway>();
-builder.Services.AddHttpClient<IWebhookSender, HttpWebhookSender>();
+else
+{
+    if (!migrating && string.IsNullOrWhiteSpace(gateway.WebhookSecret))
+    {
+        throw new InvalidOperationException("PaymentGateway:WebhookSecret must be set.");
+    }
+    builder.Services.AddSingleton(new PaymentProvider(PaymentProvider.Mock, null, "INR"));
+    builder.Services.AddScoped<IPaymentGateway, MockPaymentGateway>();
+    builder.Services.AddHttpClient<IWebhookSender, HttpWebhookSender>();
+}
 
 var app = builder.Build();
 
@@ -52,7 +74,11 @@ app.UseAuthorization();
 
 app.MapDefaultEndpoints();
 app.MapPaymentEndpoints();
-app.MapMockGatewayEndpoints();
+app.MapAdminEndpoints();
+if (providerName == PaymentProvider.Mock)
+{
+    app.MapMockGatewayEndpoints();
+}
 
 await app.RunAsync();
 return 0;

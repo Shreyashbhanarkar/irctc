@@ -12,6 +12,12 @@ module "railbook" {
   github_repository_ids = var.github_repository_ids
   email_domain          = var.email_domain
 
+  razorpay_key_id         = var.razorpay_key_id
+  razorpay_key_secret     = var.razorpay_key_secret
+  razorpay_webhook_secret = var.razorpay_webhook_secret
+  admin_email             = var.admin_email
+  admin_password          = var.admin_password
+
   vpc_cidr           = "10.50.0.0/16"
   az_count           = 3
   single_nat_gateway = false

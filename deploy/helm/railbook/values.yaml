@@ -94,6 +94,9 @@ services:
     migrate: [migrate]
     secretEnv:
       ConnectionStrings__Postgres: identity-db
+      # First admin, created or promoted at start-up; empty email skips it.
+      Admin__Email: admin-email
+      Admin__Password: admin-password
     resources:
       requests: { cpu: 100m, memory: 160Mi }
       limits: { memory: 512Mi }
@@ -142,6 +145,10 @@ services:
       ConnectionStrings__Postgres: payment-db
       ConnectionStrings__RabbitMq: rabbitmq
       PaymentGateway__WebhookSecret: payment-webhook-secret
+      # Empty key id: the built-in mock provider is used instead of Razorpay.
+      PaymentGateway__Razorpay__KeyId: razorpay-key-id
+      PaymentGateway__Razorpay__KeySecret: razorpay-key-secret
+      PaymentGateway__Razorpay__WebhookSecret: razorpay-webhook-secret
     resources:
       requests: { cpu: 100m, memory: 160Mi }
       limits: { memory: 512Mi }
