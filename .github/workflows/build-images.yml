@@ -38,7 +38,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: build-images-${{ github.ref }}-${{ github.event_name }}
+  group: build-images-${{ github.ref }}
   cancel-in-progress: false
 
 env:
@@ -91,10 +91,13 @@ jobs:
             path="$(jq -r .path <<<"$svc")"
             [[ -f "$path/Dockerfile" ]] || { echo "skip $name (no Dockerfile yet)"; continue; }
 
+            existing="$(aws ecr list-images --repository-name "$REPO_PREFIX/$name" \
+              --filter tagStatus=TAGGED --query 'imageIds[].imageTag' --output text 2>/dev/null | tr '\t' '\n' || true)"
+            # Tags are immutable: an image for this commit is never rebuilt (re-runs, power.yml).
+            if grep -qx "$tag" <<<"$existing"; then echo "$name: $tag already pushed - skip"; continue; fi
+
             base=""
             if [[ "$REBUILD_ALL" != "true" ]]; then
-              existing="$(aws ecr list-images --repository-name "$REPO_PREFIX/$name" \
-                --filter tagStatus=TAGGED --query 'imageIds[].imageTag' --output text 2>/dev/null | tr '\t' '\n' || true)"
               for c in "${ancestors[@]}"; do
                 if grep -qx "sha-${c::7}" <<<"$existing"; then base="$c"; break; fi
               done
