@@ -62,7 +62,7 @@ Roll back: run **Deploy** manually with `environment=prod`, `image_tag=v1.3.2`.
 
 ### 2. GitHub repository settings
 - **Environments:** `dev` (no protection) and `prod` (required reviewers: you; deployment branches/tags: `v*.*.*` and `main`).
-- **Repository variables:** `AWS_REGION` (`ap-south-1`), `AWS_ROLE_BUILD`, `AWS_ROLE_TF_PLAN_DEV`, `AWS_ROLE_TF_PLAN_PROD`, optional `DEV_NIGHTLY_TEARDOWN=true`.
+- **Repository variables:** `AWS_REGION` (`ap-southeast-2`), `AWS_ROLE_BUILD`, `AWS_ROLE_TF_PLAN_DEV`, `AWS_ROLE_TF_PLAN_PROD`, optional `DEV_NIGHTLY_TEARDOWN=true`.
 - **Environment variables** (set in both `dev` and `prod`): `AWS_ROLE_DEPLOY`, `AWS_ROLE_WEB`, `AWS_ROLE_TERRAFORM`, `EKS_CLUSTER`, `APP_URL`, `WEB_BUCKET`, `CLOUDFRONT_DISTRIBUTION_ID`.
 - **Branch protection on `main`:** require PR, 1 approval, required checks `CI OK` + `Quality` jobs, linear history, no force-push.
 - **Code scanning:** CodeQL and Trivy SARIF upload run only if the repo is public (or set repo variable `CODEQL_ENABLED=true` with GitHub Advanced Security). Trivy still fails the build on HIGH/CRITICAL findings either way.

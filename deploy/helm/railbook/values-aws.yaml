@@ -10,7 +10,7 @@ externalSecrets:
   createStore: true
   storeName: aws-secrets-manager
   storeKind: SecretStore
-  region: ap-south-1
+  region: ap-southeast-2
 
 dbInit:
   enabled: true
@@ -28,7 +28,7 @@ dotnetEnv:
 services:
   notification:
     env:
-      Email__Host: email-smtp.ap-south-1.amazonaws.com
+      Email__Host: email-smtp.ap-southeast-2.amazonaws.com
       Email__Port: "587"
       Email__UseTls: "true"
     secretEnv:

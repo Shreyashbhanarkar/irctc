@@ -1,7 +1,7 @@
 variable "region" {
   description = "AWS region for state, registry and the environments."
   type        = string
-  default     = "ap-south-1"
+  default     = "ap-southeast-2"
 }
 
 variable "github_repository" {

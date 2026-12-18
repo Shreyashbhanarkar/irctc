@@ -1,6 +1,6 @@
 # AWS infrastructure
 
-Terraform for RailBook on AWS (default region `ap-south-1`, Mumbai).
+Terraform for RailBook on AWS (default region `ap-southeast-2`, Sydney).
 
 ```
 bootstrap/          once per account: state bucket + lock table, ECR repositories,
