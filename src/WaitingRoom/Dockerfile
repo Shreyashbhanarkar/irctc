@@ -7,13 +7,11 @@ WORKDIR /src
 COPY global.json Directory.Build.props Directory.Packages.props .editorconfig ./
 COPY src/BuildingBlocks/RailBook.BuildingBlocks.csproj src/BuildingBlocks/
 COPY src/WaitingRoom/RailBook.WaitingRoom.csproj src/WaitingRoom/
-RUN --mount=type=cache,id=nuget,target=/root/.nuget/packages,sharing=locked \
-    dotnet restore src/WaitingRoom/RailBook.WaitingRoom.csproj
+RUN dotnet restore src/WaitingRoom/RailBook.WaitingRoom.csproj
 
 COPY src/BuildingBlocks/ src/BuildingBlocks/
 COPY src/WaitingRoom/ src/WaitingRoom/
-RUN --mount=type=cache,id=nuget,target=/root/.nuget/packages,sharing=locked \
-    dotnet publish src/WaitingRoom/RailBook.WaitingRoom.csproj -c Release -o /app --no-restore /p:UseAppHost=false
+RUN dotnet publish src/WaitingRoom/RailBook.WaitingRoom.csproj -c Release -o /app --no-restore /p:UseAppHost=false
 
 # Chiseled = distroless Ubuntu: no shell, no package manager, non-root by default.
 FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled AS runtime

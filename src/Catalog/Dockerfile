@@ -5,16 +5,16 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 
 # Restore in its own layer so it is cached until a project file changes.
+# Packages stay in that layer (no cache mount): a cached restore layer with
+# an empty cache mount breaks the later --no-restore publish.
 COPY global.json Directory.Build.props Directory.Packages.props .editorconfig ./
 COPY src/BuildingBlocks/RailBook.BuildingBlocks.csproj src/BuildingBlocks/
 COPY src/Catalog/RailBook.Catalog.csproj src/Catalog/
-RUN --mount=type=cache,id=nuget,target=/root/.nuget/packages,sharing=locked \
-    dotnet restore src/Catalog/RailBook.Catalog.csproj
+RUN dotnet restore src/Catalog/RailBook.Catalog.csproj
 
 COPY src/BuildingBlocks/ src/BuildingBlocks/
 COPY src/Catalog/ src/Catalog/
-RUN --mount=type=cache,id=nuget,target=/root/.nuget/packages,sharing=locked \
-    dotnet publish src/Catalog/RailBook.Catalog.csproj -c Release -o /app --no-restore /p:UseAppHost=false
+RUN dotnet publish src/Catalog/RailBook.Catalog.csproj -c Release -o /app --no-restore /p:UseAppHost=false
 
 # Chiseled = distroless Ubuntu: no shell, no package manager, non-root by default.
 FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled AS runtime
