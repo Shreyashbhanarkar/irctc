@@ -57,7 +57,7 @@ jobs:
         with:
           role-to-assume: ${{ vars.AWS_ROLE_TERRAFORM }}
           aws-region: ${{ env.AWS_REGION }}
-          role-duration-seconds: 7200
+          role-duration-seconds: 3600
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_wrapper: false
@@ -165,7 +165,7 @@ jobs:
         with:
           role-to-assume: ${{ vars.AWS_ROLE_TERRAFORM }}
           aws-region: ${{ env.AWS_REGION }}
-          role-duration-seconds: 7200
+          role-duration-seconds: 3600
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_wrapper: false
