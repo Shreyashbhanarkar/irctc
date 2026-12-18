@@ -7,10 +7,11 @@ module "railbook" {
     aws.us_east_1 = aws.us_east_1
   }
 
-  environment       = "dev"
-  region            = var.region
-  github_repository = var.github_repository
-  email_domain      = var.email_domain
+  environment           = "dev"
+  region                = var.region
+  github_repository     = var.github_repository
+  github_repository_ids = var.github_repository_ids
+  email_domain          = var.email_domain
 
   vpc_cidr           = "10.40.0.0/16"
   az_count           = 2
