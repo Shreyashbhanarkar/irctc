@@ -461,3 +461,11 @@ deploy/terraform     AWS: bootstrap, per-environment module, dev/prod roots
 deploy/observability Prometheus, Loki, Tempo, Grafana overlay
 .github/workflows    CI, quality, security, image builds, deploys, Power (start/stop dev)
 ```
+
+## Mobile app (Android)
+
+`mobile/` is a React Native app built with Expo (plain JavaScript). It has no backend of its own: it calls the same `/api` routes as the website, against the server set under **Account → Server** (default: `expo.extra.apiUrl` in `mobile/app.json`). Screens: search with station picker, results, live availability per quota, passenger details, Tatkal waiting room, booking with hold countdown, Razorpay checkout (in a WebView, verified by the API), passenger cancellation with refund quote, my bookings, PNR status, sign in / register.
+
+**Get the APK:** pushes to `mobile/**` run **Mobile APK** (`.github/workflows/mobile.yml`). It runs `expo prebuild` and Gradle `assembleRelease` on the runner and publishes `RailBook.apk` as a GitHub release (`mobile-v1.0.N`). Run it by hand with `api_url` to bake in a new default server. The APK is signed with the template debug key, which is fine for sideloading but not for the Play Store.
+
+Local bundle check without an Android SDK: `./scripts/mobile.sh npx expo export --platform android`.
