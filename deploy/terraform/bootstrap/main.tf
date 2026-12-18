@@ -8,6 +8,11 @@ data "aws_caller_identity" "current" {}
 locals {
   account_id = data.aws_caller_identity.current.account_id
   repo       = "repo:${var.github_repository}"
+  # GitHub may send the ID-based subject (repo:owner@id/name@id:...); trust both forms.
+  repo_ids = var.github_repository_ids == "" ? [] : [format("repo:%s@%s/%s@%s",
+    split("/", var.github_repository)[0], split("/", var.github_repository_ids)[0],
+  split("/", var.github_repository)[1], split("/", var.github_repository_ids)[1])]
+  repos = concat([local.repo], local.repo_ids)
 }
 
 # ---- Terraform state ---------------------------------------------------------
@@ -82,12 +87,12 @@ resource "aws_iam_openid_connect_provider" "github" {
 data "aws_iam_policy_document" "github_trust" {
   for_each = {
     # build-images on main, and on PRs for the scan-only path
-    build = ["${local.repo}:ref:refs/heads/main", "${local.repo}:pull_request"]
+    build = flatten([for r in local.repos : ["${r}:ref:refs/heads/main", "${r}:pull_request"]])
     # terraform plan on PRs (read-only) per environment
-    tf_plan_dev  = ["${local.repo}:pull_request"]
-    tf_plan_prod = ["${local.repo}:pull_request"]
+    tf_plan_dev  = [for r in local.repos : "${r}:pull_request"]
+    tf_plan_prod = [for r in local.repos : "${r}:pull_request"]
     # terraform apply / teardown: main branch jobs bound to an environment
-    terraform = ["${local.repo}:environment:dev", "${local.repo}:environment:prod", "${local.repo}:ref:refs/heads/main"]
+    terraform = flatten([for r in local.repos : ["${r}:environment:dev", "${r}:environment:prod", "${r}:ref:refs/heads/main"]])
   }
   statement {
     actions = ["sts:AssumeRoleWithWebIdentity"]

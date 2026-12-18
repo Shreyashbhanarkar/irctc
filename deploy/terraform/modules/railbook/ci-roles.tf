@@ -21,7 +21,10 @@ data "aws_iam_policy_document" "github_env" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repository}:environment:${var.environment}"]
+      values = concat(["repo:${var.github_repository}:environment:${var.environment}"],
+        var.github_repository_ids == "" ? [] : [format("repo:%s@%s/%s@%s:environment:%s",
+          split("/", var.github_repository)[0], split("/", var.github_repository_ids)[0],
+      split("/", var.github_repository)[1], split("/", var.github_repository_ids)[1], var.environment)])
     }
   }
 }
