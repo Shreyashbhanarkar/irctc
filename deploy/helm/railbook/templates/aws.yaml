@@ -89,16 +89,16 @@ spec:
 {{- end }}
 {{- if .Values.targetGroupBinding.enabled }}
 ---
-# Registers gateway pod IPs in the Terraform-managed ALB target group.
+# Registers pod IPs in the Terraform-managed ALB target group.
 apiVersion: elbv2.k8s.aws/v1beta1
 kind: TargetGroupBinding
 metadata:
-  name: gateway
+  name: {{ .Values.targetGroupBinding.service }}
   labels:
     {{- include "railbook.labels" . | nindent 4 }}
 spec:
   serviceRef:
-    name: gateway
+    name: {{ .Values.targetGroupBinding.service }}
     port: 8080
   targetGroupARN: {{ required "targetGroupBinding.targetGroupARN is required" .Values.targetGroupBinding.targetGroupARN }}
   targetType: ip

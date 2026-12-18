@@ -120,3 +120,9 @@ variable "github_repository_ids" {
   type        = string
   default     = ""
 }
+
+variable "cdn_enabled" {
+  description = "CloudFront + WAF in front. false serves the web pods straight from a public ALB (for accounts CloudFront has not verified yet)."
+  type        = bool
+  default     = true
+}

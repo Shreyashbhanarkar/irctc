@@ -13,6 +13,7 @@ on:
       - "Directory.*.props"
       - "global.json"
       - "nuget.config"
+      - "web/**"
       - ".github/services.json"
       - ".github/workflows/build-images.yml"
   workflow_dispatch:
@@ -167,7 +168,7 @@ jobs:
         continue-on-error: true
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: .
+          context: ${{ matrix.service.context || '.' }}
           file: ${{ matrix.service.path }}/Dockerfile
           platforms: linux/amd64
           push: true

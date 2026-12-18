@@ -109,9 +109,15 @@ jobs:
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: ${{ env.HELM_VERSION }}
+      # Without CloudFront (CF_ID empty) the ALB sends everything to the web
+      # pods, whose nginx serves the SPA and proxies /api to the gateway.
       - name: Helm install
         run: |
           aws eks update-kubeconfig --name "$EKS_CLUSTER" --region "$AWS_REGION"
+          edge=()
+          if [[ -z "$CF_ID" ]]; then
+            edge=(--set services.web.enabled=true --set targetGroupBinding.service=web)
+          fi
           helm upgrade --install "$RELEASE" "$CHART" \
             --namespace "$NAMESPACE" --create-namespace \
             -f "$CHART/values-aws.yaml" -f "$CHART/values-dev.yaml" \
@@ -119,13 +125,16 @@ jobs:
             --set global.image.tag="$TAG" \
             --set global.environment=dev \
             --set targetGroupBinding.targetGroupARN="$TG_ARN" \
+            "${edge[@]}" \
             --rollback-on-failure --wait-for-jobs --timeout 20m
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: env.CF_ID != ''
         with:
           node-version: "24"
           cache: npm
           cache-dependency-path: web/package-lock.json
       - name: Build and upload the SPA
+        if: env.CF_ID != ''
         working-directory: web
         run: |
           npm ci

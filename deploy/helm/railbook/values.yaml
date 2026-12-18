@@ -39,6 +39,8 @@ dbInit:
 targetGroupBinding:
   enabled: false
   targetGroupARN: ""
+  # gateway behind CloudFront; web when the ALB is the public entry (no CDN).
+  service: gateway
 
 # Non-secret environment for every .NET service.
 dotnetEnv:

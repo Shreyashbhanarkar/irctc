@@ -1,6 +1,9 @@
 # Public entry: CloudFront serves the SPA from S3 and sends /api/* to an ALB
 # in front of the gateway pods. The ALB only answers CloudFront (origin-facing
 # prefix list + a secret header), and WAF sits on CloudFront.
+#
+# cdn_enabled = false (accounts not yet cleared for CloudFront): the ALB is
+# public and forwards everything to the web pods, whose nginx proxies /api.
 
 # ---- ALB -> gateway pods (attached by a TargetGroupBinding in the chart) -----
 
@@ -20,8 +23,18 @@ resource "aws_security_group" "alb" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "alb_cloudfront" {
+  count             = var.cdn_enabled ? 1 : 0
   security_group_id = aws_security_group.alb.id
   prefix_list_id    = data.aws_ec2_managed_prefix_list.cloudfront.id
+  from_port         = 80
+  to_port           = 80
+  ip_protocol       = "tcp"
+}
+
+resource "aws_vpc_security_group_ingress_rule" "alb_public" {
+  count             = var.cdn_enabled ? 0 : 1
+  security_group_id = aws_security_group.alb.id
+  cidr_ipv4         = "0.0.0.0/0"
   from_port         = 80
   to_port           = 80
   ip_protocol       = "tcp"
@@ -62,7 +75,7 @@ resource "aws_lb_target_group" "gateway" {
   vpc_id               = module.vpc.vpc_id
   deregistration_delay = 20
   health_check {
-    path                = "/health/ready"
+    path                = var.cdn_enabled ? "/health/ready" : "/"
     matcher             = "200"
     interval            = 10
     healthy_threshold   = 2
@@ -75,16 +88,21 @@ resource "aws_lb_listener" "http" {
   port              = 80
   protocol          = "HTTP"
   default_action {
-    type = "fixed-response"
-    fixed_response {
-      content_type = "text/plain"
-      message_body = "Forbidden"
-      status_code  = "403"
+    type             = var.cdn_enabled ? "fixed-response" : "forward"
+    target_group_arn = var.cdn_enabled ? null : aws_lb_target_group.gateway.arn
+    dynamic "fixed_response" {
+      for_each = var.cdn_enabled ? [1] : []
+      content {
+        content_type = "text/plain"
+        message_body = "Forbidden"
+        status_code  = "403"
+      }
     }
   }
 }
 
 resource "aws_lb_listener_rule" "from_cloudfront" {
+  count        = var.cdn_enabled ? 1 : 0
   listener_arn = aws_lb_listener.http.arn
   priority     = 10
   condition {
@@ -130,6 +148,7 @@ resource "aws_s3_bucket_versioning" "web" {
 }
 
 resource "aws_s3_bucket_policy" "web" {
+  count  = var.cdn_enabled ? 1 : 0
   bucket = aws_s3_bucket.web.id
   policy = jsonencode({
     Version = "2012-10-17"
@@ -138,7 +157,7 @@ resource "aws_s3_bucket_policy" "web" {
       Principal = { Service = "cloudfront.amazonaws.com" }
       Action    = "s3:GetObject"
       Resource  = "${aws_s3_bucket.web.arn}/*"
-      Condition = { StringEquals = { "AWS:SourceArn" = aws_cloudfront_distribution.app.arn } }
+      Condition = { StringEquals = { "AWS:SourceArn" = aws_cloudfront_distribution.app[0].arn } }
     }]
   })
 }
@@ -146,6 +165,7 @@ resource "aws_s3_bucket_policy" "web" {
 # ---- CloudFront ---------------------------------------------------------------------
 
 resource "aws_cloudfront_origin_access_control" "web" {
+  count                             = var.cdn_enabled ? 1 : 0
   name                              = local.name
   origin_access_control_origin_type = "s3"
   signing_behavior                  = "always"
@@ -154,6 +174,7 @@ resource "aws_cloudfront_origin_access_control" "web" {
 
 # Client-side routes (/trains, /bookings/123...) serve index.html; files and /api pass through.
 resource "aws_cloudfront_function" "spa" {
+  count   = var.cdn_enabled ? 1 : 0
   name    = "${local.name}-spa"
   runtime = "cloudfront-js-2.0"
   publish = true
@@ -181,7 +202,8 @@ data "aws_cloudfront_origin_request_policy" "all_viewer_except_host" {
 }
 
 resource "aws_cloudfront_response_headers_policy" "security" {
-  name = "${local.name}-security"
+  count = var.cdn_enabled ? 1 : 0
+  name  = "${local.name}-security"
   security_headers_config {
     content_type_options { override = true }
     frame_options {
@@ -205,18 +227,19 @@ resource "aws_cloudfront_response_headers_policy" "security" {
 }
 
 resource "aws_cloudfront_distribution" "app" {
+  count               = var.cdn_enabled ? 1 : 0
   enabled             = true
   is_ipv6_enabled     = true
   comment             = "RailBook ${var.environment}"
   default_root_object = "index.html"
   price_class         = "PriceClass_200"
-  web_acl_id          = aws_wafv2_web_acl.edge.arn
+  web_acl_id          = aws_wafv2_web_acl.edge[0].arn
   http_version        = "http2and3"
 
   origin {
     origin_id                = "web"
     domain_name              = aws_s3_bucket.web.bucket_regional_domain_name
-    origin_access_control_id = aws_cloudfront_origin_access_control.web.id
+    origin_access_control_id = aws_cloudfront_origin_access_control.web[0].id
   }
 
   origin {
@@ -242,10 +265,10 @@ resource "aws_cloudfront_distribution" "app" {
     cached_methods             = ["GET", "HEAD"]
     compress                   = true
     cache_policy_id            = data.aws_cloudfront_cache_policy.optimized.id
-    response_headers_policy_id = aws_cloudfront_response_headers_policy.security.id
+    response_headers_policy_id = aws_cloudfront_response_headers_policy.security[0].id
     function_association {
       event_type   = "viewer-request"
-      function_arn = aws_cloudfront_function.spa.arn
+      function_arn = aws_cloudfront_function.spa[0].arn
     }
   }
 
@@ -258,7 +281,7 @@ resource "aws_cloudfront_distribution" "app" {
     compress                   = true
     cache_policy_id            = data.aws_cloudfront_cache_policy.disabled.id
     origin_request_policy_id   = data.aws_cloudfront_origin_request_policy.all_viewer_except_host.id
-    response_headers_policy_id = aws_cloudfront_response_headers_policy.security.id
+    response_headers_policy_id = aws_cloudfront_response_headers_policy.security[0].id
   }
 
   restrictions {
@@ -274,6 +297,7 @@ resource "aws_cloudfront_distribution" "app" {
 # ---- WAF (global scope lives in us-east-1) ------------------------------------------
 
 resource "aws_wafv2_web_acl" "edge" {
+  count    = var.cdn_enabled ? 1 : 0
   provider = aws.us_east_1
   name     = local.name
   scope    = "CLOUDFRONT"
@@ -328,4 +352,45 @@ resource "aws_wafv2_web_acl" "edge" {
     metric_name                = local.name
     sampled_requests_enabled   = true
   }
+}
+
+# Resources that became conditional on cdn_enabled.
+moved {
+  from = aws_vpc_security_group_ingress_rule.alb_cloudfront
+  to   = aws_vpc_security_group_ingress_rule.alb_cloudfront[0]
+}
+
+moved {
+  from = aws_lb_listener_rule.from_cloudfront
+  to   = aws_lb_listener_rule.from_cloudfront[0]
+}
+
+moved {
+  from = aws_s3_bucket_policy.web
+  to   = aws_s3_bucket_policy.web[0]
+}
+
+moved {
+  from = aws_cloudfront_origin_access_control.web
+  to   = aws_cloudfront_origin_access_control.web[0]
+}
+
+moved {
+  from = aws_cloudfront_function.spa
+  to   = aws_cloudfront_function.spa[0]
+}
+
+moved {
+  from = aws_cloudfront_response_headers_policy.security
+  to   = aws_cloudfront_response_headers_policy.security[0]
+}
+
+moved {
+  from = aws_cloudfront_distribution.app
+  to   = aws_cloudfront_distribution.app[0]
+}
+
+moved {
+  from = aws_wafv2_web_acl.edge
+  to   = aws_wafv2_web_acl.edge[0]
 }
