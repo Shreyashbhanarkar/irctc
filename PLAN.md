@@ -269,7 +269,7 @@ How it is held to that (phase 5):
 
 **Resilience:** PodDisruptionBudgets, topology spread across 3 AZs, readiness gates, graceful shutdown, Polly retry + circuit breaker on inter-service calls, rolling deploys.
 
-**Cost warning (honest numbers, ap-south-1, approx/month):** EKS control plane ~$73, 2–3 small nodes ~$60–120, RDS Multi-AZ t4g.medium ~$100+, ElastiCache ~$25, Amazon MQ ~$25+, NAT gateway ~$35 + data, ALB ~$20. **≈ $350–450/month if left running.** Plan: a `dev` Terraform profile (single-AZ, single NAT, smaller instances, ~$150) and a `terraform destroy` script. Spin up for demos and load tests, tear down after.
+**Cost warning (honest numbers, ap-southeast-2, approx/month):** EKS control plane ~$73, 2–3 small nodes ~$60–120, RDS Multi-AZ t4g.medium ~$100+, ElastiCache ~$25, Amazon MQ ~$25+, NAT gateway ~$35 + data, ALB ~$20. **≈ $350–450/month if left running.** Plan: a `dev` Terraform profile (single-AZ, single NAT, smaller instances, ~$150) and a `terraform destroy` script. Spin up for demos and load tests, tear down after.
 
 ---
 
@@ -357,5 +357,5 @@ Found: Docker 29.8, kubectl 1.36, Node 26. **Missing:**
 
 1. **Frontend:** React + Vite (default) vs Angular vs Blazor. React has the best ecosystem for a hand-built design system; Blazor keeps everything in C# but is weaker for this kind of UI.
 2. **Messaging:** RabbitMQ (default, cheaper on AWS) vs Kafka/MSK (~$200+/mo extra, overkill at this event volume).
-3. **Region:** `ap-south-1` (Mumbai).
+3. **Region:** `ap-southeast-2` (Sydney). Mumbai was the first choice, but the AWS account's organization policy only allows Sydney.
 4. **Name/brand:** "RailBook" placeholder.

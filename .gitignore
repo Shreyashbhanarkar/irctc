@@ -15,5 +15,6 @@ web/dist/
 *.tfstate
 *.tfstate.*
 tfplan
+*.tfplan
 
 TestResults/

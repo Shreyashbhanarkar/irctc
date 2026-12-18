@@ -3,7 +3,7 @@
 terraform {
   backend "s3" {
     key            = "railbook/prod.tfstate"
-    region         = "ap-south-1"
+    region         = "ap-southeast-2"
     dynamodb_table = "railbook-tflock"
     encrypt        = true
   }
