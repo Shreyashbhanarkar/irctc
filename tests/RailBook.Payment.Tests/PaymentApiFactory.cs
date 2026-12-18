@@ -27,7 +27,7 @@ namespace RailBook.Payment.Tests;
 /// Payment API on a real Postgres with an in-memory bus. Booking is faked, and
 /// the mock provider's webhooks are delivered straight back into the test server.
 /// </summary>
-public sealed class PaymentApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
+public class PaymentApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
     public const string WebhookSecret = "test-webhook-secret";
 
@@ -68,17 +68,28 @@ public sealed class PaymentApiFactory : WebApplicationFactory<Program>, IAsyncLi
             services.AddMassTransitTestHarness();
             services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme,
                 o => o.TokenValidationParameters.IssuerSigningKey = SigningKey);
+            ConfigureProvider(services);
         });
+        ConfigureProvider(builder);
     }
 
-    public HttpClient ClientFor(Guid userId)
+    /// <summary>Hooks for factories that swap the payment provider.</summary>
+    protected virtual void ConfigureProvider(IWebHostBuilder builder)
+    {
+    }
+
+    protected virtual void ConfigureProvider(IServiceCollection services)
+    {
+    }
+
+    public HttpClient ClientFor(Guid userId, string role = "user")
     {
         var client = CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
         {
             Issuer = "railbook",
             Audience = "railbook-api",
-            Subject = new ClaimsIdentity([new Claim("sub", userId.ToString()), new Claim("name", "Test User")]),
+            Subject = new ClaimsIdentity([new Claim("sub", userId.ToString()), new Claim("name", "Test User"), new Claim("role", role)]),
             Expires = DateTime.UtcNow.AddHours(1),
             SigningCredentials = new SigningCredentials(SigningKey, SecurityAlgorithms.RsaSha256),
         }));

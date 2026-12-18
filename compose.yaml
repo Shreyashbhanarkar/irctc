@@ -95,6 +95,9 @@ services:
     environment:
       <<: *dotnet-env
       ConnectionStrings__Postgres: Host=postgres;Database=railbook;Username=identity_svc;Password=identity_local_pw
+      # First admin account, created or promoted at start-up (see .env.example).
+      Admin__Email: ${ADMIN_EMAIL:-admin@railbook.local}
+      Admin__Password: ${ADMIN_PASSWORD:-Admin@12345}
     depends_on:
       identity-migrate: { condition: service_completed_successfully }
 
@@ -173,6 +176,11 @@ services:
       PaymentGateway__WebhookSecret: ${PAYMENT_WEBHOOK_SECRET:-local-webhook-secret}
       # The provider calls back through the public gateway, as a real one would.
       PaymentGateway__WebhookUrl: http://gateway:8080/api/payments/webhook
+      # Razorpay test keys from .env (see .env.example); unset means the built-in mock provider.
+      PaymentGateway__Razorpay__KeyId: ${RAZORPAY_KEY_ID:-}
+      PaymentGateway__Razorpay__KeySecret: ${RAZORPAY_KEY_SECRET:-}
+      PaymentGateway__Razorpay__WebhookSecret: ${RAZORPAY_WEBHOOK_SECRET:-}
+      PaymentGateway__Razorpay__Currency: ${CURRENCY:-INR}
     depends_on:
       payment-migrate: { condition: service_completed_successfully }
       booking: { condition: service_started }

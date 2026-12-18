@@ -30,6 +30,12 @@ locals {
     "payment-db-password"  = random_password.db["payment"].result
     "smtp-username"        = var.email_domain == "" ? "" : aws_iam_access_key.smtp[0].id
     "smtp-password"        = var.email_domain == "" ? "" : aws_iam_access_key.smtp[0].ses_smtp_password_v4
+    # Optional: empty values mean mock payments / no bootstrapped admin.
+    "razorpay-key-id"         = var.razorpay_key_id
+    "razorpay-key-secret"     = var.razorpay_key_secret
+    "razorpay-webhook-secret" = var.razorpay_webhook_secret
+    "admin-email"             = var.admin_email
+    "admin-password"          = var.admin_password
   }
 }
 

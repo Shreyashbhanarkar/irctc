@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using RailBook.BuildingBlocks;
+using RailBook.BuildingBlocks.Auth;
 using RailBook.BuildingBlocks.Persistence;
 using RailBook.Catalog.Data;
 using RailBook.Catalog.Endpoints;
@@ -11,6 +12,7 @@ var migrating = MigrationCommand.IsRequested(args);
 builder.AddServiceDefaults("catalog");
 builder.AddServiceDatabase<CatalogDb>(CatalogDb.Schema);
 builder.Services.AddSeeder<TimetableSeeder>();
+builder.AddRailBookAuthentication();
 
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.Configure<SearchOptions>(builder.Configuration.GetSection(SearchOptions.Section));
@@ -30,8 +32,11 @@ if (migrating)
 }
 
 app.UseServiceDefaults();
+app.UseAuthentication();
+app.UseAuthorization();
 app.MapDefaultEndpoints();
 app.MapCatalogEndpoints();
+app.MapAdminEndpoints();
 
 await app.RunAsync();
 return 0;

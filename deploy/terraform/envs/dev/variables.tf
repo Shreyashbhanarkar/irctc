@@ -18,3 +18,33 @@ variable "github_repository_ids" {
   type        = string
   default     = ""
 }
+
+variable "razorpay_key_id" {
+  description = "Razorpay key id (rzp_test_... or rzp_live_...). Empty uses the built-in mock provider."
+  type        = string
+  default     = ""
+}
+
+variable "razorpay_key_secret" {
+  type      = string
+  default   = ""
+  sensitive = true
+}
+
+variable "razorpay_webhook_secret" {
+  type      = string
+  default   = ""
+  sensitive = true
+}
+
+variable "admin_email" {
+  description = "Account made admin at start-up (created with admin_password if missing). Empty skips it."
+  type        = string
+  default     = ""
+}
+
+variable "admin_password" {
+  type      = string
+  default   = ""
+  sensitive = true
+}

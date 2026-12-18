@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError } from '../lib/api.js'
+import { useAuth } from '../lib/auth.jsx'
+import { CheckoutDismissed, openCheckout } from '../lib/razorpay.js'
 import { formatFare } from '../lib/format.js'
 import { TRAVEL_CLASSES } from '../lib/classes.js'
 import { berthLabel, formatCountdown, formatIstInstant, isActivePassenger, QUOTAS, secondsUntil, statusLabel, ticketStatus } from '../lib/booking.js'
@@ -67,9 +69,20 @@ function PaymentPanel({ booking, payment }) {
   const expired = seconds === 0
   const confirming = payment?.status === 'SUCCEEDED'
 
+  const { user } = useAuth()
   const pay = useMutation({
-    mutationFn: () => api('/api/payments', { method: 'POST', auth: true, body: { pnr: booking.pnr } }),
-    onSuccess: (started) => navigate(started.checkoutUrl),
+    mutationFn: async () => {
+      const started = await api('/api/payments', { method: 'POST', auth: true, body: { pnr: booking.pnr } })
+      if (started.provider !== 'razorpay') return started.checkoutUrl
+      // Razorpay Checkout opens over this page; its signed result is verified server-side.
+      const result = await openCheckout(started, {
+        description: `${booking.trainNumber} ${booking.from.code} → ${booking.to.code}`,
+        mobile: user?.mobile,
+      })
+      await api(`/api/payments/${started.id}/razorpay/verify`, { method: 'POST', auth: true, body: result })
+      return `/bookings/${booking.pnr}?payment=${started.id}`
+    },
+    onSuccess: (next) => navigate(next, { replace: true }),
     onError: (error) => {
       if (error instanceof ApiError && error.status === 409) queryClient.invalidateQueries({ queryKey: ['booking', booking.pnr] })
     },
@@ -103,7 +116,9 @@ function PaymentPanel({ booking, payment }) {
           </p>
         ) : (
           <>
-            {pay.isError && <Alert tone="error" title="Couldn't start the payment">{pay.error.message}</Alert>}
+            {pay.isError && !(pay.error instanceof CheckoutDismissed) && (
+              <Alert tone="error" title="Payment didn't go through">{pay.error.message}</Alert>
+            )}
             {release.isError && <Alert tone="error">{release.error.message}</Alert>}
             <Button block loading={pay.isPending} disabled={expired || release.isPending} onClick={() => pay.mutate()}>
               Pay {formatFare(booking.fare.total)}
@@ -111,7 +126,7 @@ function PaymentPanel({ booking, payment }) {
             <Button block variant="ghost" loading={release.isPending} disabled={pay.isPending} onClick={() => release.mutate()}>
               Cancel and release seats
             </Button>
-            <p className={styles.muted}>You'll be taken to the payment provider (test mode, no money is charged).</p>
+            <p className={styles.muted}>Pay securely with UPI, cards or net banking. Payments are processed by Razorpay.</p>
           </>
         )}
       </div>

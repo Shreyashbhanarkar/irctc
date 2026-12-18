@@ -30,6 +30,8 @@ builder.Services.AddSingleton<SigningKeyStore>();
 if (!migrating)
 {
     builder.Services.AddHostedService(sp => sp.GetRequiredService<SigningKeyStore>());
+    builder.Services.Configure<AdminBootstrapOptions>(builder.Configuration.GetSection(AdminBootstrapOptions.Section));
+    builder.Services.AddHostedService<AdminBootstrap>();
 }
 
 // Identity validates its own tokens straight from the in-memory key store,
@@ -62,6 +64,7 @@ app.UseAuthorization();
 app.MapDefaultEndpoints();
 app.MapWellKnownEndpoints();
 app.MapAuthEndpoints();
+app.MapAdminEndpoints();
 
 await app.RunAsync();
 return 0;

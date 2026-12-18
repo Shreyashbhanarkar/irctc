@@ -39,6 +39,23 @@ public static class RailBookClaims
     }
 }
 
+public static class RailBookPolicies
+{
+    /// <summary>Policy for /api/admin/* endpoints in every service.</summary>
+    public const string Admin = "admin";
+
+    public const string AdminRole = "admin";
+
+    /// <summary>
+    /// Admin list endpoints page with <c>page</c> (1-based) and <c>size</c>; both are clamped.
+    /// </summary>
+    public static (int Skip, int Take) Page(int? page, int? size)
+    {
+        var take = Math.Clamp(size ?? 25, 1, 100);
+        return ((Math.Max(page ?? 1, 1) - 1) * take, take);
+    }
+}
+
 public static class AuthExtensions
 {
     public static IHostApplicationBuilder AddRailBookAuthentication(this IHostApplicationBuilder builder)
@@ -74,7 +91,8 @@ public static class AuthExtensions
                 };
             });
 
-        builder.Services.AddAuthorization();
+        builder.Services.AddAuthorizationBuilder()
+            .AddPolicy(RailBookPolicies.Admin, policy => policy.RequireAuthenticatedUser().RequireRole(RailBookPolicies.AdminRole));
         return builder;
     }
 }

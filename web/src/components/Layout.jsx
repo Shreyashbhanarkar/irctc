@@ -72,7 +72,7 @@ function useFocusOnNavigate(ref) {
 }
 
 export function Layout() {
-  const { status } = useAuth()
+  const { status, user } = useAuth()
   const main = useRef(null)
   useFocusOnNavigate(main)
   return (
@@ -95,6 +95,11 @@ export function Layout() {
             <NavLink to="/pnr" className={styles.navLink}>
               PNR status
             </NavLink>
+            {user?.role === 'admin' && (
+              <NavLink to="/admin" className={styles.navLink}>
+                Admin
+              </NavLink>
+            )}
           </nav>
           <AccountArea />
         </div>

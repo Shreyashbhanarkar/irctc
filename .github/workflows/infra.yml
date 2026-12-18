@@ -20,6 +20,12 @@ env:
   TF_INPUT: "false"
   TF_VAR_github_repository: ${{ github.repository }}
   TF_VAR_github_repository_ids: ${{ github.repository_owner_id }}/${{ github.repository_id }}
+  # Optional repository secrets: Razorpay keys (else mock payments) and the first admin.
+  TF_VAR_razorpay_key_id: ${{ secrets.RAZORPAY_KEY_ID }}
+  TF_VAR_razorpay_key_secret: ${{ secrets.RAZORPAY_KEY_SECRET }}
+  TF_VAR_razorpay_webhook_secret: ${{ secrets.RAZORPAY_WEBHOOK_SECRET }}
+  TF_VAR_admin_email: ${{ secrets.ADMIN_EMAIL }}
+  TF_VAR_admin_password: ${{ secrets.ADMIN_PASSWORD }}
   AWS_REGION: ${{ vars.AWS_REGION }}
 
 jobs:
