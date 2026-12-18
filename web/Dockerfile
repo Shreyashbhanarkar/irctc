@@ -15,4 +15,5 @@ ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1 \
     GATEWAY_HOST=gateway
 COPY nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY --from=build /web/dist /usr/share/nginx/html
+USER 101
 EXPOSE 8080

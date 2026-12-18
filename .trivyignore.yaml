@@ -1,0 +1,25 @@
+# Trivy findings accepted on purpose. Each entry says why; remove it when the reason goes away.
+misconfigurations:
+  - id: KSV-0014
+    paths: ["deploy/helm/railbook-infra/**"]
+    statement: Throwaway Postgres/RabbitMQ/Valkey/Mailpit for kind only; AWS uses managed services.
+  - id: KSV-0118
+    paths: ["deploy/helm/railbook-infra/**"]
+    statement: Same local-only infra chart; upstream images need their default users and writable roots.
+  - id: DS-0002
+    paths: ["deploy/tools/Dockerfile"]
+    statement: Local toolbox that drives the host Docker socket for kind; never deployed.
+  - id: AWS-0040
+    statement: Public EKS API endpoint so GitHub-hosted runners can deploy; access is IAM-authenticated.
+  - id: AWS-0041
+    statement: Same as AWS-0040; runner IPs are not stable enough to allow-list.
+  - id: AWS-0104
+    statement: Nodes and the ALB need outbound HTTPS to AWS APIs, ECR and the payment provider.
+  - id: AWS-0053
+    paths: ["deploy/terraform/modules/railbook/edge.tf"]
+    statement: The ALB is CloudFront's origin; its listener only accepts requests carrying the origin secret header.
+  - id: AWS-0054
+    paths: ["deploy/terraform/modules/railbook/edge.tf"]
+    statement: CloudFront terminates TLS; the origin hop is HTTP inside AWS's network, guarded by the origin header.
+  - id: AWS-0132
+    statement: SSE-S3 encryption is used for state and static assets; a customer-managed KMS key adds cost with no extra benefit here.
