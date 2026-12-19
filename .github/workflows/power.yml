@@ -239,7 +239,15 @@ jobs:
           kubectl delete svc -A --field-selector spec.type=LoadBalancer --wait=true --timeout=5m || true
       - name: terraform destroy
         working-directory: ${{ env.TF_DIR }}
-        run: terraform destroy -auto-approve -lock-timeout=5m
+        # A Helm uninstall inside the cluster can time out ("context deadline
+        # exceeded") while the release is in fact gone; a second pass finishes.
+        run: |
+          for attempt in 1 2 3; do
+            terraform destroy -auto-approve -lock-timeout=5m && exit 0
+            echo "::warning::destroy attempt $attempt failed; retrying"
+            sleep 20
+          done
+          exit 1
       # EKS can write its log group again while the cluster is deleting; a
       # leftover group would make the next start fail with "already exists".
       - name: Remove leftover EKS log group
