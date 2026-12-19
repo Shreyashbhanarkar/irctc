@@ -50,15 +50,15 @@ Roll back: run **Deploy** manually with `environment=prod`, `image_tag=v1.3.2`.
 - S3 state bucket + DynamoDB lock table
 - ECR repositories `railbook/<service>` (scan on push, lifecycle: keep last 50 `sha-*`, keep all `v*`)
 - GitHub OIDC provider `token.actions.githubusercontent.com`
-- IAM roles, each trusting only this repo:
+- IAM roles, each trusting only this repo (pass `-var 'github_repository_former_names=["irctc"]'` to keep trusting the name it had before a rename):
 
 | Role (repo/environment variable) | Trust `sub` condition | Permissions |
 |---|---|---|
-| `AWS_ROLE_BUILD` (repo var) | `repo:Shreyashbhanarkar/irctc:ref:refs/heads/main` | ECR push/pull |
-| `AWS_ROLE_DEPLOY` (env var) | `repo:Shreyashbhanarkar/irctc:environment:<env>` | ECR pull/put-image, `eks:DescribeCluster` + EKS access entry |
-| `AWS_ROLE_WEB` (env var) | `repo:Shreyashbhanarkar/irctc:environment:<env>` | S3 put/delete on web bucket, CloudFront invalidation |
-| `AWS_ROLE_TERRAFORM` (env var) | `repo:Shreyashbhanarkar/irctc:environment:<env>` | Admin-ish on that env's resources + state |
-| `AWS_ROLE_TF_PLAN_DEV` / `_PROD` (repo vars) | `repo:Shreyashbhanarkar/irctc:pull_request` | ReadOnlyAccess + state bucket read |
+| `AWS_ROLE_BUILD` (repo var) | `repo:Shreyashbhanarkar/irctcdotnet:ref:refs/heads/main` | ECR push/pull |
+| `AWS_ROLE_DEPLOY` (env var) | `repo:Shreyashbhanarkar/irctcdotnet:environment:<env>` | ECR pull/put-image, `eks:DescribeCluster` + EKS access entry |
+| `AWS_ROLE_WEB` (env var) | `repo:Shreyashbhanarkar/irctcdotnet:environment:<env>` | S3 put/delete on web bucket, CloudFront invalidation |
+| `AWS_ROLE_TERRAFORM` (env var) | `repo:Shreyashbhanarkar/irctcdotnet:environment:<env>` | Admin-ish on that env's resources + state |
+| `AWS_ROLE_TF_PLAN_DEV` / `_PROD` (repo vars) | `repo:Shreyashbhanarkar/irctcdotnet:pull_request` | ReadOnlyAccess + state bucket read |
 
 ### 2. GitHub repository settings
 - **Environments:** `dev` (no protection) and `prod` (required reviewers: you; deployment branches/tags: `v*.*.*` and `main`).
