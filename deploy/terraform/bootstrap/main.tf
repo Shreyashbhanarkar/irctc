@@ -7,12 +7,16 @@ data "aws_caller_identity" "current" {}
 
 locals {
   account_id = data.aws_caller_identity.current.account_id
-  repo       = "repo:${var.github_repository}"
+  owner      = split("/", var.github_repository)[0]
+
+  # The current name plus any former names, so a rename does not lock CI out.
+  names = distinct(concat([split("/", var.github_repository)[1]], var.github_repository_former_names))
+
   # GitHub may send the ID-based subject (repo:owner@id/name@id:...); trust both forms.
-  repo_ids = var.github_repository_ids == "" ? [] : [format("repo:%s@%s/%s@%s",
-    split("/", var.github_repository)[0], split("/", var.github_repository_ids)[0],
-  split("/", var.github_repository)[1], split("/", var.github_repository_ids)[1])]
-  repos = concat([local.repo], local.repo_ids)
+  repo_names = [for n in local.names : "repo:${local.owner}/${n}"]
+  repo_ids   = var.github_repository_ids == "" ? [] : [for n in local.names : format("repo:%s@%s/%s@%s",
+  local.owner, split("/", var.github_repository_ids)[0], n, split("/", var.github_repository_ids)[1])]
+  repos      = concat(local.repo_names, local.repo_ids)
 }
 
 # ---- Terraform state ---------------------------------------------------------

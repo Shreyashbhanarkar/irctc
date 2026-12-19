@@ -20,3 +20,9 @@ variable "github_repository_ids" {
   type        = string
   default     = ""
 }
+
+variable "github_repository_former_names" {
+  description = "Earlier names of the repository (same owner) that the CI roles keep trusting, e.g. [\"irctc\"] after a rename. Drop them once nothing runs under the old name."
+  type        = list(string)
+  default     = []
+}

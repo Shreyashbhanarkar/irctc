@@ -1,4 +1,4 @@
-# RailBook
+# RailBook (irctcdotnet)
 
 > **Reviewers:** start with the [user guide](docs/USER_GUIDE.md): demo accounts for every role (password `Demo@2026`), booking walkthrough, test payments, admin panel and the Android app.
 
