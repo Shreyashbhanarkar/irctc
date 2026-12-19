@@ -120,6 +120,15 @@ jobs:
       - name: Helm install
         run: |
           aws eks update-kubeconfig --name "$EKS_CLUSTER" --region "$AWS_REGION"
+          # Self-heal: an interrupted stop can uninstall External Secrets (and its
+          # CRDs) while Terraform still lists it. Reinstall the same version.
+          if ! kubectl get crd externalsecrets.external-secrets.io >/dev/null 2>&1; then
+            echo "::warning::External Secrets CRDs missing; reinstalling the add-on"
+            helm uninstall external-secrets -n external-secrets --wait 2>/dev/null || true
+            helm upgrade --install external-secrets external-secrets \
+              --repo https://charts.external-secrets.io --version 0.20.4 \
+              -n external-secrets --create-namespace --wait --timeout 10m
+          fi
           edge=()
           if [[ -z "$CF_ID" ]]; then
             edge=(--set services.web.enabled=true --set targetGroupBinding.service=web --set tunnel.enabled=true)
