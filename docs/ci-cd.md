@@ -54,11 +54,11 @@ Roll back: run **Deploy** manually with `environment=prod`, `image_tag=v1.3.2`.
 
 | Role (repo/environment variable) | Trust `sub` condition | Permissions |
 |---|---|---|
-| `AWS_ROLE_BUILD` (repo var) | `repo:bxbx1205/irctc:ref:refs/heads/main` | ECR push/pull |
-| `AWS_ROLE_DEPLOY` (env var) | `repo:bxbx1205/irctc:environment:<env>` | ECR pull/put-image, `eks:DescribeCluster` + EKS access entry |
-| `AWS_ROLE_WEB` (env var) | `repo:bxbx1205/irctc:environment:<env>` | S3 put/delete on web bucket, CloudFront invalidation |
-| `AWS_ROLE_TERRAFORM` (env var) | `repo:bxbx1205/irctc:environment:<env>` | Admin-ish on that env's resources + state |
-| `AWS_ROLE_TF_PLAN_DEV` / `_PROD` (repo vars) | `repo:bxbx1205/irctc:pull_request` | ReadOnlyAccess + state bucket read |
+| `AWS_ROLE_BUILD` (repo var) | `repo:Shreyashbhanarkar/irctc:ref:refs/heads/main` | ECR push/pull |
+| `AWS_ROLE_DEPLOY` (env var) | `repo:Shreyashbhanarkar/irctc:environment:<env>` | ECR pull/put-image, `eks:DescribeCluster` + EKS access entry |
+| `AWS_ROLE_WEB` (env var) | `repo:Shreyashbhanarkar/irctc:environment:<env>` | S3 put/delete on web bucket, CloudFront invalidation |
+| `AWS_ROLE_TERRAFORM` (env var) | `repo:Shreyashbhanarkar/irctc:environment:<env>` | Admin-ish on that env's resources + state |
+| `AWS_ROLE_TF_PLAN_DEV` / `_PROD` (repo vars) | `repo:Shreyashbhanarkar/irctc:pull_request` | ReadOnlyAccess + state bucket read |
 
 ### 2. GitHub repository settings
 - **Environments:** `dev` (no protection) and `prod` (required reviewers: you; deployment branches/tags: `v*.*.*` and `main`).
