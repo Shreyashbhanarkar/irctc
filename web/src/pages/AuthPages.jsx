@@ -74,7 +74,7 @@ export function SignInPage() {
       subtitle="Use the email and password for your RailBook account."
       footer={
         <>
-          New to RailBook? <Link to="/register">Create an account</Link>
+          New to RailBook? <Link to="/register">Create an account</Link> · <Link to="/help">Use a demo account</Link>
         </>
       }
     >

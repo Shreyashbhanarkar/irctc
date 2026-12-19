@@ -49,7 +49,14 @@ export default function AccountScreen({ navigation }) {
         <Button title="Save server" small onPress={() => save(server)} disabled={server.trim() === serverUrl()} />
         {serverUrl() !== DEFAULT_SERVER ? <Button title="Reset to default" small variant="secondary" style={{ marginTop: space(2) }} onPress={() => save(DEFAULT_SERVER)} /> : null}
       </Card>
-      <Muted style={{ textAlign: 'center', fontSize: 12 }}>RailBook 1.0.0</Muted>
+      <Card>
+        <Text style={{ fontWeight: '700', color: colors.ink, marginBottom: space(2) }}>Help</Text>
+        <Muted style={{ fontSize: 13, marginBottom: space(1) }}>1. Search a route and date, open a train and pick a class.</Muted>
+        <Muted style={{ fontSize: 13, marginBottom: space(1) }}>2. Choose a quota, add passengers and continue to payment.</Muted>
+        <Muted style={{ fontSize: 13, marginBottom: space(1) }}>3. Pay in Razorpay test mode: card 5267 3181 8797 5449, any future expiry, CVV 123, OTP 1234.</Muted>
+        <Muted style={{ fontSize: 13 }}>4. Manage or cancel tickets in My bookings. Demo logins are on the Sign in screen.</Muted>
+      </Card>
+      <Muted style={{ textAlign: 'center', fontSize: 12 }}>RailBook 1.1.0</Muted>
     </Screen>
   )
 }

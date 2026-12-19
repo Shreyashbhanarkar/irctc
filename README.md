@@ -1,5 +1,7 @@
 # RailBook
 
+> **Reviewers:** start with the [user guide](docs/USER_GUIDE.md): demo accounts for every role (password `Demo@2026`), booking walkthrough, test payments, admin panel and the Android app.
+
 Railway reservation system (IRCTC-style) on .NET 10, PostgreSQL, Valkey and RabbitMQ with a React frontend, running on Docker → Kubernetes → AWS EKS.
 
 - **Search & book:** a segment-aware seat inventory with RAC and waitlist, 10-minute seat holds and PNRs.

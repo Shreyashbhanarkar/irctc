@@ -32,6 +32,8 @@ if (!migrating)
     builder.Services.AddHostedService(sp => sp.GetRequiredService<SigningKeyStore>());
     builder.Services.Configure<AdminBootstrapOptions>(builder.Configuration.GetSection(AdminBootstrapOptions.Section));
     builder.Services.AddHostedService<AdminBootstrap>();
+    builder.Services.Configure<DemoAccountsOptions>(builder.Configuration.GetSection(DemoAccountsOptions.Section));
+    builder.Services.AddHostedService<DemoAccountsBootstrap>();
 }
 
 // Identity validates its own tokens straight from the in-memory key store,

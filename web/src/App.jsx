@@ -12,6 +12,7 @@ import { PnrPage } from './pages/PnrPage.jsx'
 import { RequireAuth } from './components/RequireAuth.jsx'
 import { PayPage } from './pages/PayPage.jsx'
 import { QueuePage } from './pages/QueuePage.jsx'
+import { HelpPage } from './pages/HelpPage.jsx'
 import { AdminLayout } from './pages/admin/AdminLayout.jsx'
 import {
   AdminBookingPage,
@@ -38,6 +39,7 @@ export function App() {
         <Route path="bookings/:pnr" element={<RequireAuth><BookingPage /></RequireAuth>} />
         <Route path="queue" element={<RequireAuth><QueuePage /></RequireAuth>} />
         <Route path="pnr" element={<PnrPage />} />
+        <Route path="help" element={<HelpPage />} />
         <Route path="admin" element={<AdminLayout />}>
           <Route index element={<AdminOverviewPage />} />
           <Route path="bookings" element={<AdminBookingsPage />} />
