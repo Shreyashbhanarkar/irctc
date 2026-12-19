@@ -1,0 +1,71 @@
+name: OIDC trust (repo rename)
+
+# Run BEFORE renaming the repository: it rewrites the trust policy of the
+# account-wide CI roles (the ones deploy/terraform/bootstrap creates) so they
+# accept both the current name and the new one. Same subjects bootstrap
+# builds with github_repository_former_names; apply bootstrap later to match.
+
+on:
+  workflow_dispatch:
+    inputs:
+      new_name:
+        description: "The name the repository is about to get (same owner)"
+        type: string
+        required: true
+  push:
+    branches: [rename-irctcdotnet]
+    paths: [.github/workflows/oidc-trust.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  trust:
+    runs-on: ubuntu-latest
+    environment: dev
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      NEW_NAME: ${{ inputs.new_name || 'irctcdotnet' }}
+      OWNER: ${{ github.repository_owner }}
+      OWNER_ID: ${{ github.repository_owner_id }}
+      REPO_ID: ${{ github.repository_id }}
+      CUR_NAME: ${{ github.event.repository.name }}
+    steps:
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_TERRAFORM }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Trust both names
+        run: |
+          set -euo pipefail
+          acct=$(aws sts get-caller-identity --query Account --output text)
+          provider="arn:aws:iam::$acct:oidc-provider/token.actions.githubusercontent.com"
+          repos=$(jq -cn --arg o "$OWNER" --arg oi "$OWNER_ID" --arg ri "$REPO_ID" \
+            --arg a "$CUR_NAME" --arg b "$NEW_NAME" \
+            '[$a,$b] | unique | map("repo:\($o)/\(.)", "repo:\($o)@\($oi)/\(.)@\($ri)")')
+          declare -A suffixes=(
+            [build]='[":ref:refs/heads/main",":pull_request"]'
+            [tf-plan-dev]='[":pull_request"]'
+            [tf-plan-prod]='[":pull_request"]'
+            [terraform]='[":environment:dev",":environment:prod",":ref:refs/heads/main"]'
+          )
+          for role in build tf-plan-dev tf-plan-prod terraform; do
+            subs=$(jq -cn --argjson r "$repos" --argjson s "${suffixes[$role]}" '[$r[] as $x | $s[] | $x + .]')
+            doc=$(jq -cn --arg p "$provider" --argjson subs "$subs" '{
+              Version: "2012-10-17",
+              Statement: [{
+                Effect: "Allow",
+                Action: "sts:AssumeRoleWithWebIdentity",
+                Principal: { Federated: $p },
+                Condition: {
+                  StringEquals: { "token.actions.githubusercontent.com:aud": "sts.amazonaws.com" },
+                  StringLike: { "token.actions.githubusercontent.com:sub": $subs }
+                }
+              }]
+            }')
+            aws iam update-assume-role-policy --role-name "railbook-gha-$role" --policy-document "$doc"
+            echo "railbook-gha-$role: $(echo "$subs" | jq -r 'join(", ")')"
+          done
