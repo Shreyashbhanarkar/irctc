@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Text } from 'react-native'
+import { Ionicons } from '@expo/vector-icons'
 import { StatusBar } from 'expo-status-bar'
 import { DefaultTheme, NavigationContainer } from '@react-navigation/native'
 import { createNativeStackNavigator } from '@react-navigation/native-stack'
@@ -27,7 +27,7 @@ const Tab = createBottomTabNavigator()
 const theme = { ...DefaultTheme, colors: { ...DefaultTheme.colors, primary: colors.navy, background: colors.bg } }
 const header = { headerStyle: { backgroundColor: colors.navy }, headerTintColor: '#fff', headerTitleStyle: { fontWeight: '700' } }
 
-const ICONS = { Search: '⌕', Bookings: '▤', PNR: '#', Account: '◉' }
+const ICONS = { Search: 'train', Bookings: 'ticket', PNR: 'search', Account: 'person-circle' }
 
 function Tabs() {
   return (
@@ -36,7 +36,9 @@ function Tabs() {
         ...header,
         tabBarActiveTintColor: colors.navy,
         tabBarInactiveTintColor: colors.muted,
-        tabBarIcon: ({ color }) => <Text style={{ color, fontSize: 18, fontWeight: '700' }}>{ICONS[route.name]}</Text>,
+        tabBarIcon: ({ color, focused, size }) => <Ionicons name={focused ? ICONS[route.name] : `${ICONS[route.name]}-outline`} size={size} color={color} />,
+        tabBarStyle: { height: 62, paddingTop: 6, paddingBottom: 8, borderTopColor: colors.line },
+        tabBarLabelStyle: { fontSize: 11, fontWeight: '600' },
       })}
     >
       <Tab.Screen name="Search" component={SearchScreen} options={{ headerShown: false, title: 'Book' }} />

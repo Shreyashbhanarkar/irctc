@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
-import { FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
+import { FlatList, Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
+import { LinearGradient } from 'expo-linear-gradient'
+import { Ionicons } from '@expo/vector-icons'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { api, query } from '../api'
 import { CLASSES } from '../domain'
@@ -8,10 +10,10 @@ import { colors, space } from '../theme'
 import { Button, Card, Chip, Label, Muted, Notice } from '../ui'
 
 const FEATURES = [
-  ['Live availability', 'Seats, RAC and waitlist per quota.'],
-  ['Fair Tatkal queue', 'A virtual waiting room at opening time.'],
-  ['Secure payments', 'UPI, cards and net banking via Razorpay.'],
-  ['Automatic refunds', 'Cancel any passenger, refund goes back.'],
+  ['pulse', 'Live availability', 'Seats, RAC and waitlist per quota.'],
+  ['people', 'Fair Tatkal queue', 'A virtual waiting room at opening time.'],
+  ['shield-checkmark', 'Secure payments', 'UPI, cards and net banking via Razorpay.'],
+  ['refresh-circle', 'Automatic refunds', 'Cancel any passenger, refund goes back.'],
 ]
 
 export default function SearchScreen({ navigation }) {
@@ -33,11 +35,15 @@ export default function SearchScreen({ navigation }) {
 
   return (
     <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} keyboardShouldPersistTaps="handled">
-      <View style={[styles.hero, { paddingTop: insets.top + space(6) }]}>
-        <Text style={styles.brand}>RailBook</Text>
-        <Text style={styles.heroTitle}>Book train tickets</Text>
-        <Text style={styles.heroText}>Search trains, check live availability and book in minutes.</Text>
-      </View>
+      <LinearGradient colors={['#24508f', colors.navy, '#132a4e']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[styles.hero, { paddingTop: insets.top + space(5) }]}>
+        <View style={styles.brandRow}>
+          <Image source={require('../../assets/icon.png')} style={styles.logo} />
+          <Text style={styles.brand}>RailBook</Text>
+        </View>
+        <Text style={styles.eyebrow}>INDIAN RAILWAYS RESERVATIONS</Text>
+        <Text style={styles.heroTitle}>Where to next?</Text>
+        <Text style={styles.heroText}>Live availability, a fair Tatkal queue and instant refunds.</Text>
+      </LinearGradient>
       <View style={{ paddingHorizontal: space(4), marginTop: -space(10) }}>
         <Card style={{ padding: space(4) }}>
           <StationButton label="From" station={from} onPress={() => setPicking('from')} />
@@ -49,7 +55,7 @@ export default function SearchScreen({ navigation }) {
               setTo(from)
             }}
           >
-            <Text style={{ color: colors.navy, fontSize: 18, fontWeight: '700' }}>⇅</Text>
+            <Ionicons name="swap-vertical" size={18} color={colors.navy} />
           </Pressable>
           <StationButton label="To" station={to} onPress={() => setPicking('to')} />
 
@@ -72,8 +78,11 @@ export default function SearchScreen({ navigation }) {
         </Card>
 
         <View style={styles.features}>
-          {FEATURES.map(([title, text]) => (
+          {FEATURES.map(([icon, title, text]) => (
             <View key={title} style={styles.feature}>
+              <View style={styles.featureIcon}>
+                <Ionicons name={icon} size={18} color={colors.navy} />
+              </View>
               <Text style={styles.featureTitle}>{title}</Text>
               <Muted style={{ fontSize: 13 }}>{text}</Muted>
             </View>
@@ -166,9 +175,12 @@ function StationPicker({ visible, title, onClose, onPick }) {
 }
 
 const styles = StyleSheet.create({
-  hero: { backgroundColor: colors.navy, paddingHorizontal: space(5), paddingBottom: space(16) },
-  brand: { color: '#c7d5ea', fontWeight: '700', letterSpacing: 1, textTransform: 'uppercase', fontSize: 12, marginBottom: space(3) },
-  heroTitle: { color: '#fff', fontSize: 28, fontWeight: '700' },
+  hero: { paddingHorizontal: space(5), paddingBottom: space(16) },
+  brandRow: { flexDirection: 'row', alignItems: 'center', marginBottom: space(6) },
+  logo: { width: 32, height: 32, borderRadius: 8, marginRight: space(2), borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)' },
+  brand: { color: '#fff', fontWeight: '800', fontSize: 18, letterSpacing: -0.3 },
+  eyebrow: { color: colors.amber, fontWeight: '700', letterSpacing: 1.2, fontSize: 11, marginBottom: space(2) },
+  heroTitle: { color: '#fff', fontSize: 32, fontWeight: '800', letterSpacing: -0.8 },
   heroText: { color: '#d6e0ef', fontSize: 15, marginTop: space(2) },
   station: { borderWidth: 1, borderColor: '#d1d5db', borderRadius: 10, paddingHorizontal: space(3), paddingVertical: space(2), marginBottom: space(3) },
   stationLabel: { fontSize: 12, color: colors.muted, fontWeight: '600' },
@@ -188,7 +200,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   features: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', marginTop: space(2) },
-  feature: { width: '48%', backgroundColor: '#fff', borderRadius: 12, padding: space(3), marginBottom: space(3), borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
+  featureIcon: { width: 32, height: 32, borderRadius: 10, backgroundColor: colors.navySoft, alignItems: 'center', justifyContent: 'center', marginBottom: space(2) },
+  feature: { width: '48%', backgroundColor: '#fff', borderRadius: 14, padding: space(3), marginBottom: space(3), borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
   featureTitle: { fontWeight: '700', color: colors.ink, marginBottom: 4 },
   pickerHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: space(4) },
   pickerInput: { marginHorizontal: space(4), marginBottom: space(2), minHeight: 48, borderWidth: 1, borderColor: '#d1d5db', borderRadius: 10, paddingHorizontal: space(3), fontSize: 16, color: colors.ink },

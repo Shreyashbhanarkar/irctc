@@ -11,6 +11,8 @@ services:
     keda: { prescaleReplicas: 3 }
   identity:
     autoscaling: { minReplicas: 1, maxReplicas: 2 }
+    # Shared demo logins for reviewers (docs/USER_GUIDE.md). Never in prod.
+    env: { Demo__Enabled: "true" }
   catalog:
     autoscaling: { minReplicas: 1, maxReplicas: 2 }
   booking:

@@ -34,8 +34,9 @@ h1,
 h2,
 h3 {
   line-height: var(--leading-tight);
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
 }
 
 a {
@@ -94,4 +95,8 @@ select {
     transition: none !important;
     animation: none !important;
   }
+}
+
+::selection {
+  background: var(--navy-100);
 }

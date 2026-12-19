@@ -98,6 +98,7 @@ services:
       # First admin account, created or promoted at start-up (see .env.example).
       Admin__Email: ${ADMIN_EMAIL:-admin@railbook.local}
       Admin__Password: ${ADMIN_PASSWORD:-Admin@12345}
+      Demo__Enabled: "true"
     depends_on:
       identity-migrate: { condition: service_completed_successfully }
 

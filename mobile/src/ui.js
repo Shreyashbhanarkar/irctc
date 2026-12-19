@@ -1,6 +1,6 @@
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { colors, space } from './theme'
+import { colors, radius, shadow, space } from './theme'
 
 export function Screen({ children, scroll = true, padded = true, style }) {
   const insets = useSafeAreaInsets()
@@ -146,19 +146,20 @@ export const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
   card: {
     backgroundColor: colors.card,
-    borderRadius: 12,
+    borderRadius: radius.lg,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.line,
     padding: space(4),
     marginBottom: space(3),
+    ...shadow,
   },
-  h1: { fontSize: 24, fontWeight: '700', color: colors.ink, marginBottom: space(1) },
+  h1: { fontSize: 26, fontWeight: '800', color: colors.ink, marginBottom: space(1), letterSpacing: -0.5 },
   h2: { fontSize: 17, fontWeight: '700', color: colors.ink },
   muted: { color: colors.muted, fontSize: 14 },
   label: { fontSize: 13, fontWeight: '600', color: colors.text, marginBottom: 6 },
   button: {
-    minHeight: 48,
-    borderRadius: 10,
+    minHeight: 50,
+    borderRadius: radius.md,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -167,10 +168,10 @@ export const styles = StyleSheet.create({
   buttonSmall: { minHeight: 38, paddingHorizontal: space(3) },
   buttonText: { fontSize: 16, fontWeight: '600' },
   input: {
-    minHeight: 48,
+    minHeight: 50,
     borderWidth: 1,
     borderColor: '#d1d5db',
-    borderRadius: 10,
+    borderRadius: radius.md,
     paddingHorizontal: space(3),
     fontSize: 16,
     color: colors.ink,
@@ -190,7 +191,7 @@ export const styles = StyleSheet.create({
   chipText: { color: colors.text, fontWeight: '600', fontSize: 14 },
   badge: { alignSelf: 'flex-start', borderRadius: 6, paddingHorizontal: 8, paddingVertical: 3 },
   badgeText: { fontSize: 12, fontWeight: '700' },
-  notice: { borderRadius: 10, padding: space(3), marginBottom: space(3) },
+  notice: { borderRadius: radius.md, padding: space(3), marginBottom: space(3) },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: space(8) },
   row: { flexDirection: 'row', alignItems: 'center' },
   kv: { flex: 1, minWidth: '45%', marginBottom: space(3) },
