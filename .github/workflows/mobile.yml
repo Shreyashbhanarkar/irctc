@@ -75,7 +75,9 @@ jobs:
           path: RailBook.apk
           if-no-files-found: error
 
+      # The artifact above always has the APK; a release is a convenience link.
       - name: Publish release
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: mobile-v1.0.${{ github.run_number }}
