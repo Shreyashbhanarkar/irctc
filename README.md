@@ -13,6 +13,7 @@ Railway reservation system (IRCTC-style) on .NET 10, PostgreSQL, Valkey and Rabb
 The timetable is sample data: real station codes, approximate times and fares.
 
 - Architecture decisions and phases: [PLAN.md](PLAN.md)
+- Docs: [API reference](docs/API.md) · [Website manual](docs/MANUAL_WEB.md) · [Android app manual](docs/MANUAL_MOBILE.md) · [User guide](docs/USER_GUIDE.md)
 - CI/CD: [docs/ci-cd.md](docs/ci-cd.md) · Performance: [docs/performance.md](docs/performance.md) · AWS: [deploy/terraform/README.md](deploy/terraform/README.md)
 
 ---

@@ -4,6 +4,8 @@ RailBook is a train reservation system in the style of IRCTC: search trains, che
 
 This guide is for reviewers (HR, interviewers) and for the owner who runs the demo.
 
+Detailed manuals: [website](MANUAL_WEB.md) · [Android app](MANUAL_MOBILE.md) · [API reference for developers](API.md).
+
 ## 1. Where to open it
 
 | What | Where |
